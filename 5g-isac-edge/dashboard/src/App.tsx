@@ -2,6 +2,10 @@ import React, { useEffect, useState } from "react";
 import { RangeDopplerMap } from "./components/RangeDopplerMap";
 import { YardDigitalTwin } from "./components/YardDigitalTwin";
 
+// Vite 5 environment variables: https://v5.vite.dev/guide/env-and-mode
+const API_BASE = (import.meta.env.VITE_EDGE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+const WS_BASE = API_BASE.replace(/^http/, "ws");
+
 interface TelemetryMetrics {
   isac_on_detections: number;
   isac_off_blind_misses: number;
@@ -48,7 +52,7 @@ export default function App() {
   const [trackHistory, setTrackHistory] = useState<TrackLogEntry[]>([]);
 
   useEffect(() => {
-    const ws = new WebSocket("ws://localhost:8000/ws/telemetry");
+    const ws = new WebSocket(`${WS_BASE}/ws/telemetry`);
     ws.onmessage = (ev) => {
       const snap: TelemetrySnapshot = JSON.parse(ev.data);
       setData(snap);
@@ -69,7 +73,7 @@ export default function App() {
 
   const toggleISAC = async () => {
     if (!data) return;
-    await fetch(`http://localhost:8000/api/isac/toggle?enabled=${!data.isac_enabled}`, {
+    await fetch(`${API_BASE}/api/isac/toggle?enabled=${!data.isac_enabled}`, {
       method: "POST",
     });
   };
@@ -77,18 +81,18 @@ export default function App() {
   const togglePause = async () => {
     const next = !paused;
     setPaused(next);
-    await fetch(`http://localhost:8000/api/sim/pause?paused=${next}`, { method: "POST" });
+    await fetch(`${API_BASE}/api/sim/pause?paused=${next}`, { method: "POST" });
   };
 
   const changeSpeed = async (interval: number) => {
     setStepInterval(interval);
-    await fetch(`http://localhost:8000/api/sim/speed?step_interval=${interval}`, { method: "POST" });
+    await fetch(`${API_BASE}/api/sim/speed?step_interval=${interval}`, { method: "POST" });
   };
 
   const exportLogCSV = async () => {
     let events: any[] = [];
     try {
-      const res = await fetch("http://localhost:8000/api/events?limit=200");
+      const res = await fetch(`${API_BASE}/api/events?limit=200`);
       const json = await res.json();
       events = json.events ?? [];
     } catch {
@@ -212,6 +216,13 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {data?.fleet.some((agv) => agv.status === "EMERGENCY_STOP") && (
+        <div role="status" style={{ color: "#fecaca", background: "#450a0a", padding: 12, borderRadius: 8, marginBottom: 16 }}>
+          🛑 Xe đang dừng: {data.fleet.filter((agv) => agv.status === "EMERGENCY_STOP").map((agv) => agv.id).join(", ")}.
+          {paused ? " Tiếp tục mô phỏng để nhận dữ liệu mới." : " Xe chỉ chạy lại khi dữ liệu và lộ trình hợp lệ."}
+        </div>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr", gap: 20 }}>
         <RangeDopplerMap heatmap={data?.rd_heatmap_db ?? []} isacEnabled={data?.isac_enabled ?? false} />

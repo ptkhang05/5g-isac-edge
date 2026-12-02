@@ -51,6 +51,7 @@ export const YardDigitalTwin: React.FC<Props> = ({
 
         {fleet.map((agv) => (
           <g key={agv.id}>
+            <title>{agv.id} — {agv.status === "EMERGENCY_STOP" ? "Đang dừng" : agv.status}</title>
             {agv.path.length > 1 && (
               <polyline
                 fill="none"
@@ -64,7 +65,7 @@ export const YardDigitalTwin: React.FC<Props> = ({
               cx={agv.pos[0] * cell + cell / 2}
               cy={agv.pos[1] * cell + cell / 2}
               r={cell * 0.35}
-              fill={agv.status === "REROUTING" ? "#f59e0b" : "#22c55e"}
+              fill={agv.status === "EMERGENCY_STOP" ? "#ef4444" : agv.status === "REROUTING" ? "#f59e0b" : "#22c55e"}
             />
             <text
               x={agv.pos[0] * cell + 2}
@@ -78,7 +79,7 @@ export const YardDigitalTwin: React.FC<Props> = ({
         ))}
       </svg>
       <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 8 }}>
-        🟩 AGV Moving &nbsp;|&nbsp; 🟨 AGV Rerouting &nbsp;|&nbsp; 🟥 ISAC Detected Obstacle &nbsp;|&nbsp; ⬛ Container Block
+        🟩 AGV Moving &nbsp;|&nbsp; 🟨 AGV Rerouting &nbsp;|&nbsp; 🛑 AGV Stop &nbsp;|&nbsp; 🟥 ISAC Detected Obstacle &nbsp;|&nbsp; ⬛ Container Block
       </div>
     </div>
   );
