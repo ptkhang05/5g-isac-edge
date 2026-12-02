@@ -7,6 +7,7 @@ import time
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from edge_server.safety_monitor import SafetyMonitor
+from legacy_runtime import LegacySafetyMonitor
 
 
 def braking_distance(speed, delay, decel, margin=0):
@@ -44,7 +45,7 @@ def rollout(seed, policy, sensor_range, scenario):
     digest = hashlib.sha256(noises.tobytes()+drops.tobytes()+json.dumps(scenarios[scenario]).encode()).hexdigest()
     ego, history, observations, alarm_at, min_gap = 0., [], [], None, float('inf')
     initial_speed = speed
-    monitor = SafetyMonitor()
+    monitor = LegacySafetyMonitor() if policy == 'legacy_runtime' else SafetyMonitor()
     policy_times = []
     warning_ttc = None
     collision = False
@@ -59,9 +60,10 @@ def rollout(seed, policy, sensor_range, scenario):
         if source >= 0 and not drops[source] and 0 <= history[source][0] <= sensor_range:
             observations.append((source*dt, history[source][0]+noises[source], history[source][1]+noises[source]))
         start = time.perf_counter()
-        if policy == 'runtime_current':
-            tracks = [] if not observations else [dict(track_id=1, range_m=observations[-1][2], velocity_mps=obstacle_v, confirmed=True)]
-            stop = bool(monitor.evaluate({'ego': {'estimated_range_m': ego}}, tracks, True))
+        if policy in ('runtime_current', 'legacy_runtime'):
+            tracks = [] if not observations else [dict(track_id=1, range_m=observations[-1][2], velocity_mps=obstacle_v,
+                       confirmed=True, age_s=now-observations[-1][0])]
+            stop = bool(monitor.evaluate({'ego': {'estimated_range_m': ego, 'radial_velocity_mps': speed}}, tracks, True))
         else:
             # Before an object enters sensor range, no observation is expected.
             # Once observations begin, missing/stale data invoke the fallback.
@@ -89,6 +91,6 @@ def run(seeds, smoke=False):
     for scenario in cases:
         for sensor, distance in [('onboard_assumed_2m', 2.), ('infrastructure_assumed_15m', 15.)]:
             for seed in seeds:
-                for method in ('runtime_current', 'signed_ttc', 'braking_margin'):
+                for method in ('legacy_runtime', 'runtime_current', 'signed_ttc', 'braking_margin'):
                     yield dict(suite='safety', scenario=scenario, profile=sensor, method=method, seed=seed,
                                **rollout(seed, method, distance, scenario))

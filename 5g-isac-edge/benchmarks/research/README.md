@@ -32,6 +32,8 @@ python -B 5g-isac-edge/benchmarks/research/run_research.py --suite planning --se
 python -B 5g-isac-edge/benchmarks/research/run_research.py --suite safety --seeds 30
 ```
 
+Khi so sánh trước/sau cập nhật, dùng `legacy_runtime` cho code gốc tại commit `6bbd103` và `runtime_current` cho code ứng dụng hiện tại trong các suite planning/safety. Giữ cùng seed và kiểm tra hash/commit trong metadata. ZIP cũ vẫn gắn với phiên bản source tại thời điểm chạy.
+
 Thêm `--start-seed 30` để dùng dải seed khác. Đổi `--planner-budget-s` để tăng budget mỗi lần lập kế hoạch. Đóng chương trình tải CPU nặng và giữ cùng thread settings khi so sánh; runner ghi lại cấu hình trong metadata.
 
 ## Lấy kết quả

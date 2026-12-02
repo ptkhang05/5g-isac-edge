@@ -13,6 +13,7 @@ import time
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from edge_server.fleet_orchestrator import FleetOrchestrator
+from legacy_runtime import LegacyFleetOrchestrator
 
 
 def conflicts(paths):
@@ -159,13 +160,13 @@ def run(seeds, smoke=False, budget_s=1.):
                     cases.append((f'blockade_{n}', tasks, blocked, 20, 12))
         for name, tasks, blocked, w, h in cases:
             digest = hashlib.sha256(json.dumps([tasks, sorted(blocked), w, h]).encode()).hexdigest()
-            for method in rng.permutation(['runtime_current', 'prioritized_hold', 'cbs_bounded']):
+            for method in rng.permutation(['legacy_runtime', 'runtime_current', 'prioritized_hold', 'cbs_bounded']):
                 begin = time.perf_counter()
-                if method == 'runtime_current':
-                    orch = FleetOrchestrator(w, h)
+                if method in ('runtime_current', 'legacy_runtime'):
+                    orch = (FleetOrchestrator if method == 'runtime_current' else LegacyFleetOrchestrator)(w, h)
                     orch.static_obstacles = set(blocked)
                     routes = orch.plan_fleet({str(i): task for i, task in enumerate(tasks)})
-                    result = dict(status='ok', paths=list(routes.values()))
+                    result = dict(status='ok' if len(routes)==len(tasks) else 'infeasible', paths=list(routes.values()))
                 else:
                     solver = cbs if method == 'cbs_bounded' else prioritized
                     result = solver(tasks, blocked, w, h, budget_s=budget_s)

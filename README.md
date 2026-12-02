@@ -59,6 +59,14 @@ npm --prefix 5g-isac-edge/dashboard run dev
 
 Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
 
+Khi cập nhật code, chạy lại lệnh cài `edge_server/requirements.txt` rồi khởi động lại backend, ISAC node và dashboard. Backend giữ xe dừng khi tạm dừng, tắt ISAC, mất luồng cảm biến hoặc không tìm được đường hợp lệ; xe chạy lại khi nhận được dữ liệu mới và đường hợp lệ.
+
+Nếu backend chạy ở địa chỉ/cổng khác, đặt `VITE_EDGE_API_URL` trong file `5g-isac-edge/dashboard/.env.local`, rồi khởi động lại Vite. Ví dụ cho backend cục bộ cổng 8001:
+
+```dotenv
+VITE_EDGE_API_URL=http://localhost:8001
+```
+
 ## 3. Firmware ESP32 (tùy chọn)
 
 Copy `5g-isac-edge/agv_firmware/src/config_local.example.h` thành `config_local.h` trong cùng thư mục. Điền SSID, mật khẩu, IP máy backend và mã AGV. Git bỏ qua file này.
@@ -71,6 +79,20 @@ python -m platformio run --project-dir 5g-isac-edge/agv_firmware
 python -m platformio run --project-dir 5g-isac-edge/agv_firmware --target upload
 ```
 
+Firmware hiện điều khiển mô hình động cơ tiến/dừng, chưa tự định vị hoặc bám đường lưới. Backend giữ ESP32 dừng sau khi kết nối cho tới khi có nguồn định vị ngoài gửi telemetry hợp lệ qua `/ws/agv/{AGV_ID}`. Nguồn định vị cần đồng bộ đồng hồ với backend và gửi dữ liệu thường xuyên hơn 0,3 giây:
+
+```python
+import time
+telemetry = {
+    "pos": [1, 5],                       # Ô lưới x,y của xe
+    "estimated_range_m": 10.0,           # Khoảng cách tới trạm cảm biến
+    "radial_velocity_mps": 0.0,          # Dương: xa dần trạm; âm: tiến gần trạm
+    "timestamp": time.time(),
+}
+```
+
+Chỉ thêm `self_track_id` khi nguồn định vị đã xác định chắc track tương ứng với xe. Firmware tự dừng khi mất kết nối, lệnh quá 1 giây hoặc cảm biến siêu âm không hợp lệ/gặp vật cản gần.
+
 ## 4. Chạy benchmark
 
 Làm theo [hướng dẫn benchmark](5g-isac-edge/benchmarks/research/README.md).
@@ -80,3 +102,12 @@ Làm theo [hướng dẫn benchmark](5g-isac-edge/benchmarks/research/README.md)
 ```sh
 npm --prefix 5g-isac-edge/dashboard run build
 ```
+
+## 6. Kiểm tra sau cập nhật
+
+```sh
+python -B -m unittest discover -s 5g-isac-edge/tests -v
+python -B -m unittest discover -s 5g-isac-edge/benchmarks/research/tests -v
+```
+
+Test firmware guard biên dịch bằng `g++` nếu có, và được bỏ qua nếu thiếu trình biên dịch. Test mạng dùng cổng cục bộ tự cấp và database tạm, không kết nối AGV thật.

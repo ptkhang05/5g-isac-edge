@@ -18,3 +18,10 @@ npm --prefix dashboard run dev
 ```
 
 Mở [dashboard](http://localhost:5173).
+
+Sau khi cập nhật, cài lại thư viện backend rồi khởi động lại các terminal:
+
+```sh
+python -m pip install -r edge_server/requirements.txt
+python -B -m unittest discover -s tests -v
+```
