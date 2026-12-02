@@ -1,17 +1,82 @@
-# 5G-ISAC-EDGE — REV WIC
+# Cài đặt và chạy
 
-Research prototype for OFDM radio sensing and AGV fleet orchestration in a model container yard.
+## Yêu cầu
 
-Application and setup: [5g-isac-edge](5g-isac-edge/README.md).
+- Python 3.10 trở lên, Git.
+- Node.js 18 trở lên và npm để chạy dashboard.
+- PlatformIO và ESP32 nếu chạy firmware.
+- UHD Python API nếu dùng USRP; simulation không cần UHD.
 
-This is a laboratory/simulation prototype. The custom OFDM waveform is not a complete standards-compliant 5G NR link; ESP32 control uses Wi-Fi/WebSocket. Edge processing time is not a measured URLLC radio-link latency. Simulation does not establish RF sensing range, NLOS performance, or industrial safety certification.
+## 1. Clone và cài thư viện
 
-The original idea documents are retained as historical proposals. Their statistics, predictions and technology claims have not all been independently verified.
+```sh
+git clone https://github.com/ptkhang05/5g-isac-edge.git
+cd 5g-isac-edge
+python -m venv .venv
+```
 
-## Local firmware configuration
+Kích hoạt môi trường trên PowerShell:
 
-Copy `5g-isac-edge/agv_firmware/src/config_local.example.h` to `config_local.h` in the same directory and supply your own network settings. Local configuration, telemetry databases, dependencies and build outputs are excluded from Git.
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
 
-## Research and experiments
+Trên Linux/macOS:
 
-See [the work plan](docs/IMPLEMENTATION_PLAN.md). New methods will be evaluated in an isolated benchmark suite before any application integration.
+```sh
+source .venv/bin/activate
+```
+
+Các lệnh bên dưới chạy từ thư mục gốc vừa clone. Kích hoạt cùng môi trường Python trong mỗi terminal mới.
+
+```sh
+python -m pip install -r 5g-isac-edge/isac_node/requirements.txt
+python -m pip install -r 5g-isac-edge/edge_server/requirements.txt
+npm --prefix 5g-isac-edge/dashboard ci
+```
+
+Nếu PowerShell chặn `npm.ps1`, dùng `npm.cmd` thay `npm`.
+
+## 2. Chạy simulation
+
+Terminal 1:
+
+```sh
+python 5g-isac-edge/isac_node/main.py --mode simulation
+```
+
+Terminal 2:
+
+```sh
+python -m uvicorn edge_server.app:app --app-dir 5g-isac-edge --host 127.0.0.1 --port 8000
+```
+
+Terminal 3:
+
+```sh
+npm --prefix 5g-isac-edge/dashboard run dev
+```
+
+Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
+
+## 3. Firmware ESP32 (tùy chọn)
+
+Copy `5g-isac-edge/agv_firmware/src/config_local.example.h` thành `config_local.h` trong cùng thư mục. Điền SSID, mật khẩu, IP máy backend và mã AGV. Git bỏ qua file này.
+
+Để ESP32 kết nối qua LAN, chạy backend với `--host 0.0.0.0` và cho phép kết nối cổng 8000 trong mạng của bạn.
+
+```sh
+python -m pip install platformio
+python -m platformio run --project-dir 5g-isac-edge/agv_firmware
+python -m platformio run --project-dir 5g-isac-edge/agv_firmware --target upload
+```
+
+## 4. Chạy benchmark
+
+Làm theo [hướng dẫn benchmark](5g-isac-edge/benchmarks/research/README.md).
+
+## 5. Build dashboard
+
+```sh
+npm --prefix 5g-isac-edge/dashboard run build
+```

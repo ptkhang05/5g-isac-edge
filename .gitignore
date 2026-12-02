@@ -15,3 +15,6 @@
 **/config_local.h
 **/results/
 *.log
+/docs/
+/*.md
+!/README.md

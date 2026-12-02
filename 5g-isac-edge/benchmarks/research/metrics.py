@@ -1,4 +1,7 @@
-"""Scoring independent of algorithms. Sources: docs/RESEARCH_2026-12-02.md."""
+"""Independent scoring. GOSPA: https://arxiv.org/abs/1601.05585
+
+Assignment API: https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linear_sum_assignment.html
+"""
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 

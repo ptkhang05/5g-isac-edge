@@ -1,22 +1,20 @@
-# 5G-ISAC-EDGE: Smart Port AGV Orchestration & Radio Sensing
+# Cài đặt và chạy
 
-Dự án tham dự **REV WIC 2026** — Điều phối xe tự hành (AGV/AMR) kết hợp cảm biến vô tuyến thông minh (5G-ISAC) tại cảng biển & logistics.
+Xem [README gốc](../README.md) để clone, tạo môi trường, cài thư viện và cấu hình ESP32.
 
-Xem tài liệu chi tiết:
-- [5G_ISAC_EDGE_AGV_Blueprint.md](../5G_ISAC_EDGE_AGV_Blueprint.md) — Bài toán, kiến trúc & hướng dẫn cài đặt.
-- [5G_ISAC_EDGE_Algorithms.md](../5G_ISAC_EDGE_Algorithms.md) — Cơ sở toán học & thuật toán (OFDM ISAC, SIC, 2D-FFT, CA-CFAR, Kalman Filter, Dynamic A*).
+Nếu đang ở thư mục chứa README này, chạy ở ba terminal có cùng môi trường Python:
 
-## Chạy nhanh (Simulation Mode — không cần phần cứng)
+```sh
+python isac_node/main.py --mode simulation
+```
 
-1. **ISAC Node (Simulator):**
-   ```bash
-   python isac_node/main.py --mode simulation
-   ```
-2. **Edge Server:**
-   ```bash
-   uvicorn edge_server.app:app --host 0.0.0.0 --port 8000 --reload
-   ```
-3. **Web Dashboard:**
-   ```bash
-   cd dashboard && npm install && npm run dev
-   ```
+```sh
+python -m uvicorn edge_server.app:app --host 127.0.0.1 --port 8000
+```
+
+```sh
+npm --prefix dashboard ci
+npm --prefix dashboard run dev
+```
+
+Mở [dashboard](http://localhost:5173).
