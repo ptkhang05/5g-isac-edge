@@ -3,7 +3,9 @@ import argparse
 import csv
 from datetime import datetime, timezone
 import hashlib
+import importlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -17,14 +19,17 @@ for key in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEX
     os.environ.setdefault(key, '1')
 import numpy as np
 import scipy
-import phy
-import planning
-import tracking
-import safety
 from reporting import summarize, paired_deltas, validate_matched_rows
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+
+
+def finite_positive(value):
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError('expected a finite positive number')
+    return number
 
 
 def write_csv(path, rows):
@@ -63,7 +68,7 @@ def main():
     parser.add_argument('--seeds', type=int, default=20, help='Independent trials, not frames')
     parser.add_argument('--start-seed', type=int, default=0)
     parser.add_argument('--smoke', action='store_true', help='One seed, reduced cases; no scientific conclusion')
-    parser.add_argument('--planner-budget-s', type=float, default=1.)
+    parser.add_argument('--planner-budget-s', type=finite_positive, default=1.)
     parser.add_argument('--out', help='New output directory, must not already exist')
     args = parser.parse_args()
     if args.seeds < 1 or args.start_seed < 0 or args.planner_budget_s <= 0:
@@ -73,17 +78,17 @@ def main():
     meta, rows = metadata(args), []
     seeds = list(range(args.start_seed, args.start_seed+(1 if args.smoke else args.seeds)))
     meta['actual_seeds'] = seeds
-    modules = dict(phy=phy, tracking=tracking, planning=planning, safety=safety)
-    selected = list(modules) if args.suite == 'all' else [args.suite]
+    selected = ['phy', 'tracking', 'planning', 'safety'] if args.suite == 'all' else [args.suite]
     failure = None
     try:
         for name in selected:
+            module = importlib.import_module(name)
             print(f'Running {name}: {len(seeds)} independent seed(s)', flush=True)
             options = dict(smoke=args.smoke)
             if name == 'planning':
                 options['budget_s'] = args.planner_budget_s
             count = 0
-            for row in modules[name].run(seeds, **options):
+            for row in module.run(seeds, **options):
                 rows.append(row)
                 count += 1
                 if count % 24 == 0:

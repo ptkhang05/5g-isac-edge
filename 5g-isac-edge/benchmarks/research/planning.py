@@ -6,6 +6,7 @@ import heapq
 import hashlib
 import itertools
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -80,6 +81,8 @@ def astar(start, goal, blocked, width, height, vertices, edges, horizon, deadlin
 
 
 def prioritized(tasks, blocked, width, height, horizon=60, budget_s=1.):
+    if not math.isfinite(budget_s) or budget_s <= 0:
+        raise ValueError('budget_s must be finite positive')
     vertices, edges, paths = set(), set(), []
     deadline = time.perf_counter()+budget_s
     try:
@@ -100,6 +103,8 @@ def prioritized(tasks, blocked, width, height, horizon=60, budget_s=1.):
 
 
 def cbs(tasks, blocked, width, height, horizon=60, budget_s=1.):
+    if not math.isfinite(budget_s) or budget_s <= 0:
+        raise ValueError('budget_s must be finite positive')
     deadline = time.perf_counter()+budget_s
     serial = itertools.count()
     constraints = [(set(), set()) for _ in tasks]
