@@ -133,6 +133,9 @@ def cbs(tasks, blocked, width, height, horizon=60, budget_s=1.):
 
 
 def run(seeds, smoke=False, budget_s=1.):
+    # Import/setup and one small search per candidate excluded from timings.
+    for solver in (prioritized, cbs):
+        solver([((0, 0), (2, 0)), ((2, 0), (0, 0))], set(), 3, 2)
     for seed in seeds:
         rng = np.random.default_rng(np.random.SeedSequence([300, seed]))
         base = FleetOrchestrator()
@@ -163,6 +166,8 @@ def run(seeds, smoke=False, budget_s=1.):
                     result = solver(tasks, blocked, w, h, budget_s=budget_s)
                 ms = (time.perf_counter()-begin)*1000
                 score = audit_paths(result['paths'], tasks, blocked, w, h)
+                if result['status'] == 'ok' and not score['success']:
+                    result['status'] = 'invalid_plan'
                 # Conditional costs; failed plans never look better because cost=0.
                 if not score['success']:
                     score['makespan'] = score['sum_cost'] = None

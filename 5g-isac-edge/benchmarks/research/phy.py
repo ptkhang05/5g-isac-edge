@@ -100,8 +100,8 @@ def detect(rd, cfg, method):
     return np.column_stack((ranges[r[order]], velocities[d[order]]))
 
 
-def process(tx, samples, calibration, cfg, method):
-    pipe = ISACDSPPipeline(cfg)
+def process(tx, samples, calibration, cfg, method, pipe=None):
+    pipe = pipe if pipe is not None else ISACDSPPipeline(cfg)
     if method == 'runtime_current':
         _, det = pipe.process_frame(samples, tx)
         return np.array([[d['range_m'], d['velocity_mps']] for d in det
@@ -132,11 +132,13 @@ def run(seeds, smoke=False):
         cases = [cases[0], cases[-1]]
     methods = ['runtime_current', 'fft_ca', 'fft_os', 'background_ca']
     for symbols in (64, 2048):
-        cfg = ISACConfig(num_symbols=symbols, doppler_fft_size=max(128, symbols))
+        cfg = ISACConfig(carrier_freq=3.5e9, sample_rate=10e6,
+                         num_symbols=symbols, doppler_fft_size=max(128, symbols))
+        pipelines = {method: ISACDSPPipeline(cfg) for method in methods}
         # Warmup and cached threshold solve excluded from steady-state timings.
         warm = channel(cfg, [], np.random.default_rng(0))
         for method in methods:
-            process(warm[0], time_samples(warm[1], cfg), warm[2], cfg, method)
+            process(warm[0], time_samples(warm[1], cfg), warm[2], cfg, method, pipelines[method])
         for case_i, (name, targets, snr, cfo, mp, drift) in enumerate(cases):
             for seed in seeds:
                 rng = np.random.default_rng(np.random.SeedSequence([100, symbols, case_i, seed]))
@@ -146,10 +148,11 @@ def run(seeds, smoke=False):
                 truth = np.array([t[:2] for t in targets]).reshape(-1, 2)
                 for method in rng.permutation(methods):
                     start = time.perf_counter()
-                    dets = process(tx, samples, cal, cfg, method)
+                    dets = process(tx, samples, cal, cfg, method, pipelines[method])
                     ms = (time.perf_counter()-start)*1000
                     yield dict(suite='phy', scenario=name, profile=f'M{symbols}', method=str(method),
                                seed=seed, dataset_hash=digest, status='ok', compute_ms=ms,
                                acquisition_ms=1000*symbols*cfg.symbol_duration,
                                acquisition_plus_compute_ms=1000*symbols*cfg.symbol_duration+ms,
+                               input_bytes=samples.nbytes+tx.nbytes+cal.nbytes,
                                **detection_metrics(truth, dets))
