@@ -217,12 +217,28 @@ export default function App() {
         </div>
       </header>
 
-      {data?.fleet.some((agv) => agv.status === "EMERGENCY_STOP") && (
-        <div role="status" style={{ color: "#fecaca", background: "#450a0a", padding: 12, borderRadius: 8, marginBottom: 16 }}>
-          🛑 Xe đang dừng: {data.fleet.filter((agv) => agv.status === "EMERGENCY_STOP").map((agv) => agv.id).join(", ")}.
-          {paused ? " Tiếp tục mô phỏng để nhận dữ liệu mới." : " Xe chỉ chạy lại khi dữ liệu và lộ trình hợp lệ."}
-        </div>
-      )}
+      <div role="group" aria-label="Trạng thái đội xe" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
+        {[{ id: "AGV-01", label: "AGV 1" }, { id: "AGV-02", label: "AGV 2" }].map(({ id, label }) => {
+          const agv = data?.fleet.find((item) => item.id === id);
+          const moving = agv?.status === "MOVING" || agv?.status === "REROUTING";
+          const color = !agv ? "#94a3b8" : moving ? "#4ade80" : "#f87171";
+          const status = !agv ? "Chờ dữ liệu" : moving ? "Đang chạy" : "Đang dừng";
+          return (
+            <div key={id} role="status" aria-label={`${label}: ${status}`} style={{
+              height: 76, boxSizing: "border-box", padding: "12px 16px", borderRadius: 8,
+              display: "flex", alignItems: "center", gap: 12,
+              background: !agv ? "#1e293b" : moving ? "#052e16" : "#450a0a",
+              border: `1px solid ${!agv ? "#334155" : moving ? "#166534" : "#991b1b"}`,
+            }}>
+              <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: "50%", background: color, flexShrink: 0 }} />
+              <div>
+                <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 4 }}>{label}</div>
+                <div style={{ fontSize: 16, fontWeight: 700, lineHeight: "20px", color, whiteSpace: "nowrap" }}>{status}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr", gap: 20 }}>
         <RangeDopplerMap heatmap={data?.rd_heatmap_db ?? []} isacEnabled={data?.isac_enabled ?? false} />
