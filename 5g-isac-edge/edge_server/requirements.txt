@@ -4,3 +4,5 @@ numpy>=1.24.0
 pyzmq>=25.0.0
 websockets>=12.0
 pydantic>=2.6.0
+# PyZMQ's documented selector bridge for Windows Proactor loops.
+tornado>=6.1; sys_platform == "win32"

@@ -1,6 +1,7 @@
 """FastAPI Edge Server: Nhận dữ liệu 5G-ISAC từ ZMQ -> Tracking -> Safety -> Orchestrator -> WebSocket UI."""
 import asyncio
 import json
+import math
 import os
 import sys
 import time
@@ -19,6 +20,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from edge_server.agv_gateway import AGVGateway
+from edge_server.control import FleetController
 from edge_server.database import get_recent_events, init_db, log_safety_event
 from edge_server.fleet_orchestrator import FleetOrchestrator
 from edge_server.safety_monitor import SafetyMonitor
@@ -34,6 +36,11 @@ class EdgeState:
         self.orchestrator = FleetOrchestrator()
         self.safety = SafetyMonitor()
         self.gateway = AGVGateway()
+        self.controller = FleetController(self.gateway, self.orchestrator, self.safety)
+        self.last_frame_monotonic = time.monotonic()
+        self.last_source_stamp = None
+        self.track_measurement_stamps = {}
+        self.sensor_timeout_s = 1.0
         self.ui_clients: Set[WebSocket] = set()
         self.latest_snapshot: Dict = {}
         self.metrics = {
@@ -51,120 +58,140 @@ class EdgeState:
 state = EdgeState()
 
 
-async def isac_zmq_consumer() -> None:
-    """Lắng nghe luồng Range-Doppler & Detections từ isac_node qua ZeroMQ."""
-    zmq_addr = os.getenv("ZMQ_SUB_ADDR", "tcp://127.0.0.1:5555")
+async def publish_snapshot(snapshot):
+    state.latest_snapshot = snapshot
+    for ws in tuple(state.ui_clients):
+        try:
+            await asyncio.wait_for(ws.send_json(snapshot), timeout=.1)
+        except Exception:
+            state.ui_clients.discard(ws)
+
+
+async def stop_and_publish(reason):
+    alerts = await state.controller.stop_all(reason)
+    snapshot = dict(state.latest_snapshot)
+    snapshot.setdefault('tracks', [])
+    snapshot.setdefault('frame_id', None)
+    snapshot.setdefault('mode', 'waiting')
+    snapshot.setdefault('rd_heatmap_db', [])
+    snapshot.setdefault('static_obstacles', [list(p) for p in state.orchestrator.static_obstacles])
+    snapshot.setdefault('dynamic_obstacles', [])
+    snapshot['metrics'] = dict(state.metrics)
+    snapshot['agv_step_interval'] = state.agv_step_interval
+    snapshot.update(isac_enabled=state.isac_enabled, paused=state.paused,
+                    fleet=list(state.gateway.fleet.values()), alerts=alerts)
+    await publish_snapshot(snapshot)
+
+
+async def check_sensor_timeout():
+    if state.paused:
+        await stop_and_publish('PAUSED')
+    elif not state.isac_enabled:
+        await stop_and_publish('ISAC_DISABLED')
+    elif time.monotonic()-state.last_frame_monotonic > state.sensor_timeout_s:
+        await stop_and_publish('SENSOR_TIMEOUT')
+
+
+async def sensor_watchdog():
+    while True:
+        await asyncio.sleep(.1)
+        await check_sensor_timeout()
+
+
+async def process_isac_frame(data, step_counter):
+    if state.paused:
+        await stop_and_publish('PAUSED')
+        return
+    t_proc0 = time.perf_counter()
+    try:
+        stamp = float(data['timestamp'])
+        age = time.time()-stamp
+        if not math.isfinite(stamp) or not (-.05 <= age <= state.safety.max_age_s):
+            raise ValueError('Stale or invalid sensor timestamp')
+        if state.last_source_stamp is not None and stamp <= state.last_source_stamp:
+            raise ValueError('Non-increasing sensor timestamp')
+        raw_dets = data['detections']
+        if not isinstance(raw_dets, list):
+            raise ValueError('Invalid detections')
+        normalized = []
+        for det in raw_dets:
+            values = [float(det[k]) for k in ('range_m', 'velocity_mps')]
+            if not all(math.isfinite(x) for x in values) or values[0] < 0:
+                raise ValueError('Invalid radial detection')
+            if not math.isfinite(float(det.get('snr_db', 0.))):
+                raise ValueError('Invalid SNR')
+            normalized.append(dict(range_m=values[0], velocity_mps=values[1], snr_db=float(det.get('snr_db', 0.))))
+        raw_dets = normalized
+    except (KeyError, TypeError, ValueError):
+        await stop_and_publish('INVALID_SENSOR_FRAME')
+        return
+    dt = stamp-state.last_source_stamp if state.last_source_stamp is not None else .25
+    state.last_source_stamp = stamp
+    state.last_frame_monotonic = time.monotonic()
+    detections = raw_dets if state.isac_enabled else []
+    tracks = state.tracker.step(detections, dt=dt)
+    for trk in tracks:
+        age = max(0., time.time()-stamp)
+        track_id = trk['track_id']
+        misses = getattr(state.tracker.tracks.get(track_id), 'misses', 0)
+        if misses == 0:
+            state.track_measurement_stamps[track_id] = stamp
+        measured = state.track_measurement_stamps.get(track_id)
+        trk.update(age_s=age, measurement_age_s=state.sensor_timeout_s+1 if measured is None else max(0., time.time()-measured))
+    active = {t['track_id'] for t in tracks}
+    state.track_measurement_stamps = {i: stamp for i, stamp in state.track_measurement_stamps.items() if i in active}
+    if state.isac_enabled and detections:
+        state.metrics['isac_on_detections'] += len(detections)
+        state.metrics['max_detect_range_m'] = round(max(state.metrics['max_detect_range_m'],
+                                                      max(d['range_m'] for d in detections)), 2)
+    elif not state.isac_enabled:
+        state.metrics['isac_off_blind_misses'] += len(raw_dets)
+    state.metrics['confirmed_tracks'] = sum(1 for t in tracks if t.get('confirmed'))
+    # Illustrative radial-to-yard projection; not a measured 2D pose.
+    dyn_obstacles = {(min(19, max(0, int(t['range_m']*.7))), 5) for t in tracks
+                     if t['confirmed'] and abs(t['velocity_mps']) > .2}
+    alerts = await state.controller.update(tracks, dyn_obstacles, enabled=state.isac_enabled,
+        advance=step_counter % max(1, state.agv_step_interval) == 0,
+        step_dt=dt*max(1, state.agv_step_interval), sensor_age_s=max(0., time.time()-stamp))
+    for al in alerts:
+        if al['distance_m'] is not None and al['distance_m'] > 2.:
+            # Legacy key: early-warning count, not proven avoided collisions.
+            state.metrics['collisions_avoided'] += 1
+        if al['ttc_s'] is not None:
+            old = state.metrics['avg_warning_ttc_s']
+            state.metrics['avg_warning_ttc_s'] = round(al['ttc_s'] if old == 0 else .8*old+.2*al['ttc_s'], 2)
+        log_safety_event(al['agv_id'], al['action'], state.isac_enabled,
+                         al['distance_m'], al['ttc_s'], al['reason'])
+    if dyn_obstacles and state.isac_enabled:
+        state.metrics['reroutes_triggered'] += 1
+    proc_ms = (time.perf_counter()-t_proc0)*1000
+    old = state.metrics['avg_reaction_ms']
+    state.metrics['avg_reaction_ms'] = round(proc_ms if old == 0 else .85*old+.15*proc_ms, 2)
+    await publish_snapshot(dict(frame_id=data.get('frame_id'), mode=data.get('mode'),
+        isac_enabled=state.isac_enabled, paused=state.paused, agv_step_interval=state.agv_step_interval,
+        rd_heatmap_db=data.get('rd_heatmap_db', []) if state.isac_enabled else [], tracks=tracks,
+        fleet=list(state.gateway.fleet.values()), static_obstacles=[list(p) for p in state.orchestrator.static_obstacles],
+        dynamic_obstacles=[list(p) for p in dyn_obstacles], alerts=alerts, metrics=dict(state.metrics)))
+
+
+async def isac_zmq_consumer():
     ctx = zmq.asyncio.Context()
     sub = ctx.socket(zmq.SUB)
-    sub.connect(zmq_addr)
-    sub.setsockopt_string(zmq.SUBSCRIBE, "isac")
-
+    sub.setsockopt(zmq.LINGER, 0)
+    sub.connect(os.getenv('ZMQ_SUB_ADDR', 'tcp://127.0.0.1:5555'))
+    sub.setsockopt_string(zmq.SUBSCRIBE, 'isac')
     step_counter = 0
     try:
         while True:
             msg = await sub.recv_string()
-            if state.paused:
+            try:
+                _, payload = msg.split(' ', 1)
+                data = json.loads(payload)
+            except (ValueError, TypeError):
+                await stop_and_publish('INVALID_SENSOR_FRAME')
                 continue
-            t_proc0 = time.perf_counter()
-            _, raw_json = msg.split(" ", 1)
-            data = json.loads(raw_json)
-
-            raw_dets = data.get("detections", [])
-            detections = raw_dets if state.isac_enabled else []
-            tracks = state.tracker.step(detections, dt=0.1)
-
-            if state.isac_enabled and detections:
-                state.metrics["isac_on_detections"] += len(detections)
-                max_r = max(d["range_m"] for d in detections)
-                state.metrics["max_detect_range_m"] = round(
-                    max(state.metrics["max_detect_range_m"], max_r), 2
-                )
-            elif not state.isac_enabled:
-                state.metrics["isac_off_blind_misses"] += len(raw_dets)
-
-            state.metrics["confirmed_tracks"] = sum(1 for t in tracks if t.get("confirmed"))
-
-            # Quy đổi 1 vài track vật cản sang ô lưới để minh họa Re-routing
-            dyn_obstacles = set()
-            for trk in tracks:
-                if trk["confirmed"] and abs(trk["velocity_mps"]) > 0.2:
-                    gx = min(19, max(0, int(trk["range_m"] * 0.7)))
-                    dyn_obstacles.add((gx, 5))
-
-            alerts = state.safety.evaluate(state.gateway.fleet, tracks, state.isac_enabled)
-            for al in alerts:
-                if al["distance_m"] > 2.0:
-                    state.metrics["collisions_avoided"] += 1
-                if state.metrics["avg_warning_ttc_s"] == 0.0:
-                    state.metrics["avg_warning_ttc_s"] = al["ttc_s"]
-                else:
-                    state.metrics["avg_warning_ttc_s"] = round(
-                        0.8 * state.metrics["avg_warning_ttc_s"] + 0.2 * al["ttc_s"], 2
-                    )
-                log_safety_event(
-                    al["agv_id"],
-                    al["action"],
-                    state.isac_enabled,
-                    al["distance_m"],
-                    al["ttc_s"],
-                    f"Track #{al['track_id']}",
-                )
-
-            # Lập lại lộ trình Space-Time A* cho toàn đội xe AGV
-            fleet_tasks = {
-                agv_id: ((agv["pos"][0], agv["pos"][1]), (agv["goal"][0], agv["goal"][1]))
-                for agv_id, agv in state.gateway.fleet.items()
-            }
-            planned_paths = state.orchestrator.plan_fleet(fleet_tasks, dyn_obstacles)
-            if dyn_obstacles and state.isac_enabled:
-                state.metrics["reroutes_triggered"] += 1
-            for agv_id, agv in state.gateway.fleet.items():
-                agv["path"] = planned_paths.get(agv_id, [(agv["pos"][0], agv["pos"][1])])
-                agv["status"] = (
-                    "REROUTING"
-                    if dyn_obstacles and state.isac_enabled
-                    else "MOVING"
-                )
-                await state.gateway.send_command(
-                    agv_id,
-                    {"cmd": "PATH_UPDATE", "path": agv["path"], "status": agv["status"]},
-                )
-
-            if step_counter % max(1, state.agv_step_interval) == 0:
-                state.gateway.step_simulated_agvs()
+            await process_isac_frame(data, step_counter)
             step_counter += 1
-
-            proc_ms = (time.perf_counter() - t_proc0) * 1000.0
-            state.metrics["avg_reaction_ms"] = round(
-                proc_ms if state.metrics["avg_reaction_ms"] == 0.0 else (0.85 * state.metrics["avg_reaction_ms"] + 0.15 * proc_ms),
-                2,
-            )
-
-            snapshot = {
-                "frame_id": data.get("frame_id"),
-                "mode": data.get("mode"),
-                "isac_enabled": state.isac_enabled,
-                "paused": state.paused,
-                "agv_step_interval": state.agv_step_interval,
-                "rd_heatmap_db": data.get("rd_heatmap_db", []) if state.isac_enabled else [],
-                "tracks": tracks,
-                "fleet": list(state.gateway.fleet.values()),
-                "static_obstacles": [list(p) for p in state.orchestrator.static_obstacles],
-                "dynamic_obstacles": [list(p) for p in dyn_obstacles],
-                "alerts": alerts,
-                "metrics": state.metrics,
-            }
-            state.latest_snapshot = snapshot
-
-            # Broadcast tới toàn bộ Web Dashboard đang kết nối
-            dead_clients: List[WebSocket] = []
-            for ws in state.ui_clients:
-                try:
-                    await ws.send_json(snapshot)
-                except Exception:
-                    dead_clients.append(ws)
-            for ws in dead_clients:
-                state.ui_clients.discard(ws)
     finally:
         sub.close()
         ctx.term()
@@ -173,9 +200,14 @@ async def isac_zmq_consumer() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    task = asyncio.create_task(isac_zmq_consumer())
-    yield
-    task.cancel()
+    tasks = [asyncio.create_task(isac_zmq_consumer()), asyncio.create_task(sensor_watchdog())]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await state.controller.stop_all('SERVER_SHUTDOWN')
 
 
 app = FastAPI(title="5G-ISAC-EDGE Port Orchestrator", lifespan=lifespan)
@@ -193,16 +225,18 @@ def health():
 
 
 @app.post("/api/isac/toggle")
-def toggle_isac(enabled: bool):
+async def toggle_isac(enabled: bool):
     """Bật/Tắt 5G-ISAC để demo so sánh trực tiếp Có ISAC vs Không có ISAC."""
     state.isac_enabled = enabled
+    await stop_and_publish('WAITING_FOR_SENSOR' if enabled else 'ISAC_DISABLED')
     return {"isac_enabled": state.isac_enabled}
 
 
 @app.post("/api/sim/pause")
-def toggle_pause(paused: bool):
+async def toggle_pause(paused: bool):
     """Tạm dừng / Tiếp tục luồng cập nhật Digital Twin để quan sát."""
     state.paused = paused
+    await stop_and_publish('PAUSED' if paused else 'WAITING_FOR_SENSOR')
     return {"paused": state.paused}
 
 
@@ -233,11 +267,14 @@ async def ws_telemetry(ws: WebSocket):
 
 @app.websocket("/ws/agv/{agv_id}")
 async def ws_agv(ws: WebSocket, agv_id: str):
-    await state.gateway.register_esp32(agv_id, ws)
+    if not await state.gateway.register_esp32(agv_id, ws):
+        return
     try:
         while True:
             telemetry = await ws.receive_json()
-            if agv_id in state.gateway.fleet:
-                state.gateway.fleet[agv_id].update(telemetry)
-    except WebSocketDisconnect:
-        state.gateway.unregister_esp32(agv_id)
+            if not state.gateway.update_telemetry(agv_id, telemetry, ws):
+                await stop_and_publish('INVALID_AGV_TELEMETRY')
+    except (WebSocketDisconnect, ValueError):
+        pass
+    finally:
+        state.gateway.unregister_esp32(agv_id, ws)

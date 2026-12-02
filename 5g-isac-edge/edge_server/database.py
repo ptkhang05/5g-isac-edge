@@ -1,5 +1,6 @@
 """SQLite storage cho telemetry, cảnh báo an toàn và benchmark ISAC vs No-ISAC."""
 import sqlite3
+from contextlib import closing
 import time
 from pathlib import Path
 from typing import Dict, List
@@ -8,7 +9,7 @@ DB_PATH = Path(__file__).parent / "port_telemetry.db"
 
 
 def init_db() -> None:
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS safety_events (
@@ -34,7 +35,7 @@ def log_safety_event(
     ttc_s: float,
     detail: str = "",
 ) -> None:
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.execute(
             """
             INSERT INTO safety_events (timestamp, agv_id, event_type, isac_enabled, distance_m, ttc_s, detail)
@@ -46,7 +47,7 @@ def log_safety_event(
 
 
 def get_recent_events(limit: int = 20) -> List[Dict]:
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM safety_events ORDER BY id DESC LIMIT ?", (limit,)
