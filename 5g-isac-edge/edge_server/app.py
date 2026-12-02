@@ -37,6 +37,7 @@ class EdgeState:
         self.safety = SafetyMonitor()
         self.gateway = AGVGateway()
         self.controller = FleetController(self.gateway, self.orchestrator, self.safety)
+        self.frame_lock = asyncio.Lock()
         self.last_frame_monotonic = time.monotonic()
         self.last_source_stamp = None
         self.track_measurement_stamps = {}
@@ -86,8 +87,6 @@ async def stop_and_publish(reason):
 async def check_sensor_timeout():
     if state.paused:
         await stop_and_publish('PAUSED')
-    elif not state.isac_enabled:
-        await stop_and_publish('ISAC_DISABLED')
     elif time.monotonic()-state.last_frame_monotonic > state.sensor_timeout_s:
         await stop_and_publish('SENSOR_TIMEOUT')
 
@@ -99,6 +98,11 @@ async def sensor_watchdog():
 
 
 async def process_isac_frame(data, step_counter):
+    async with state.frame_lock:
+        await _process_isac_frame(data, step_counter)
+
+
+async def _process_isac_frame(data, step_counter):
     if state.paused:
         await stop_and_publish('PAUSED')
         return
@@ -122,6 +126,20 @@ async def process_isac_frame(data, step_counter):
                 raise ValueError('Invalid SNR')
             normalized.append(dict(range_m=values[0], velocity_mps=values[1], snr_db=float(det.get('snr_db', 0.))))
         raw_dets = normalized
+        # Simulation-only scene input for the local proximity sensor. This is
+        # independent of CFAR/tracker output and is never accepted as hardware sonar.
+        local_obstacles = None
+        if data.get('mode') == 'simulation' and 'simulation_obstacles' in data:
+            scene = data['simulation_obstacles']
+            if not isinstance(scene, list) or len(scene) > 1024:
+                raise ValueError('Invalid simulation scene')
+            local_obstacles = set()
+            for pos in scene:
+                if (not isinstance(pos, list) or len(pos) != 2 or
+                    any(type(x) is not int for x in pos) or
+                    not (0 <= pos[0] < 20 and 0 <= pos[1] < 12)):
+                    raise ValueError('Invalid simulation obstacle')
+                local_obstacles.add(tuple(pos))
     except (KeyError, TypeError, ValueError):
         await stop_and_publish('INVALID_SENSOR_FRAME')
         return
@@ -129,7 +147,7 @@ async def process_isac_frame(data, step_counter):
     state.last_source_stamp = stamp
     state.last_frame_monotonic = time.monotonic()
     detections = raw_dets if state.isac_enabled else []
-    tracks = state.tracker.step(detections, dt=dt)
+    tracks = state.tracker.step(detections, dt=dt) if state.isac_enabled else []
     for trk in tracks:
         age = max(0., time.time()-stamp)
         track_id = trk['track_id']
@@ -152,7 +170,8 @@ async def process_isac_frame(data, step_counter):
                      if t['confirmed'] and abs(t['velocity_mps']) > .2}
     alerts = await state.controller.update(tracks, dyn_obstacles, enabled=state.isac_enabled,
         advance=step_counter % max(1, state.agv_step_interval) == 0,
-        step_dt=dt*max(1, state.agv_step_interval), sensor_age_s=max(0., time.time()-stamp))
+        step_dt=dt*max(1, state.agv_step_interval), sensor_age_s=max(0., time.time()-stamp),
+        local_obstacles=local_obstacles)
     for al in alerts:
         if al['distance_m'] is not None and al['distance_m'] > 2.:
             # Legacy key: early-warning count, not proven avoided collisions.
@@ -227,8 +246,14 @@ def health():
 @app.post("/api/isac/toggle")
 async def toggle_isac(enabled: bool):
     """Bật/Tắt 5G-ISAC để demo so sánh trực tiếp Có ISAC vs Không có ISAC."""
-    state.isac_enabled = enabled
-    await stop_and_publish('WAITING_FOR_SENSOR' if enabled else 'ISAC_DISABLED')
+    async with state.frame_lock:
+        if state.isac_enabled != enabled:
+            state.tracker = MultiTargetTracker()
+            state.track_measurement_stamps.clear()
+            state.metrics['confirmed_tracks'] = 0
+        state.isac_enabled = enabled
+        state.latest_snapshot = dict(state.latest_snapshot, tracks=[], dynamic_obstacles=[], rd_heatmap_db=[])
+        await stop_and_publish('PAUSED' if state.paused else 'WAITING_FOR_SENSOR' if enabled else 'WAITING_FOR_LOCAL_SENSOR')
     return {"isac_enabled": state.isac_enabled}
 
 

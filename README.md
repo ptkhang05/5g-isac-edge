@@ -59,7 +59,9 @@ npm --prefix 5g-isac-edge/dashboard run dev
 
 Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
 
-Khi cập nhật code, chạy lại lệnh cài `edge_server/requirements.txt` rồi khởi động lại backend, ISAC node và dashboard. Backend giữ xe dừng khi tạm dừng, tắt ISAC, mất luồng cảm biến hoặc không tìm được đường hợp lệ; xe chạy lại khi nhận được dữ liệu mới và đường hợp lệ.
+Khi cập nhật code, chạy lại lệnh cài `edge_server/requirements.txt` rồi khởi động lại backend, ISAC node và dashboard. Backend giữ xe dừng khi tạm dừng, mất luồng dữ liệu hoặc không tìm được đường hợp lệ; xe chạy lại khi nhận được dữ liệu mới và đường hợp lệ.
+
+Dùng nút **5G-ISAC: OFF** để chạy chế độ không hỗ trợ ISAC. AGV mô phỏng vẫn đi theo lộ trình và dừng khi cảm biến gần mô phỏng thấy vật cản phía trước trong 2 m; không dùng track ISAC để tránh từ xa. Đây là mô hình cảm biến lý tưởng dùng cảnh mô phỏng, chưa phải phép đo siêu âm thật. Giữ terminal simulation chạy cả khi OFF vì nó cấp cảnh và nhịp cập nhật cho demo; sau khi chuyển ON/OFF, xe chờ frame mới trước khi chạy tiếp. Khi nâng cấp từ bản cũ, cần khởi động lại cả ISAC node để có dữ liệu cảnh cho chế độ OFF.
 
 Nếu backend chạy ở địa chỉ/cổng khác, đặt `VITE_EDGE_API_URL` trong file `5g-isac-edge/dashboard/.env.local`, rồi khởi động lại Vite. Ví dụ cho backend cục bộ cổng 8001:
 

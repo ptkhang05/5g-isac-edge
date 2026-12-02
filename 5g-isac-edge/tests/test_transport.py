@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.request import Request, urlopen
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import uvicorn
@@ -17,7 +18,7 @@ import edge_server.database as database
 
 
 class TransportContracts(unittest.IsolatedAsyncioTestCase):
-    async def test_stop_reaches_websocket_then_watchdog_and_pause(self):
+    async def test_stop_fallback_watchdog_and_pause_reach_websocket(self):
         with tempfile.TemporaryDirectory() as directory:
             context = zmq.Context()
             publisher = context.socket(zmq.PUB)
@@ -64,6 +65,27 @@ class TransportContracts(unittest.IsolatedAsyncioTestCase):
                         await app_module.toggle_pause(True)
                         paused = await receive_until(ui, lambda d: d['paused'])
                         self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in paused['fleet']))
+
+                        def post(path):
+                            with urlopen(Request(f'http://127.0.0.1:{port}{path}', method='POST'), timeout=3) as response:
+                                return json.load(response)
+                        await asyncio.to_thread(post, '/api/sim/pause?paused=false')
+                        await asyncio.to_thread(post, '/api/sim/speed?step_interval=1')
+                        result = await asyncio.to_thread(post, '/api/isac/toggle?enabled=false')
+                        self.assertFalse(result['isac_enabled'])
+                        before = list(edge.gateway.fleet['AGV-02']['pos'])
+                        publisher.send_string('isac '+json.dumps(dict(timestamp=time.time(), frame_id=20,
+                            mode='simulation', detections=[], rd_heatmap_db=[], simulation_obstacles=[])))
+                        fallback = await receive_until(ui, lambda d: d.get('frame_id')==20 and not d['isac_enabled'])
+                        vehicle_two = next(a for a in fallback['fleet'] if a['id']=='AGV-02')
+                        self.assertNotEqual(vehicle_two['pos'], before)
+                        self.assertEqual(vehicle_two['status'], 'MOVING')
+                        self.assertEqual(fallback['tracks'], [])
+                        self.assertEqual(fallback['dynamic_obstacles'], [])
+                        self.assertEqual(fallback['rd_heatmap_db'], [])
+                        await asyncio.to_thread(post, '/api/sim/pause?paused=true')
+                        paused_off = await receive_until(ui, lambda d: d['paused'] and not d['isac_enabled'])
+                        self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in paused_off['fleet']))
                 finally:
                     server.should_exit = True
                     await asyncio.wait_for(task, 5)

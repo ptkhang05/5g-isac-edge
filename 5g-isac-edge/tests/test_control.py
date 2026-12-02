@@ -13,6 +13,44 @@ from edge_server.control import FleetController
 
 
 class ControlContracts(unittest.IsolatedAsyncioTestCase):
+    async def test_isac_off_moves_without_using_radio_tracks_or_remote_obstacles(self):
+        gateway, control = self.setup_control()
+        track = dict(track_id=1, range_m=10.1, velocity_mps=0., confirmed=True)
+        await control.update([track], {(1, 0)}, enabled=False, advance=True,
+                             local_obstacles=set())
+        self.assertEqual(gateway.fleet['a']['pos'], [1, 0])
+        self.assertEqual(gateway.fleet['a']['status'], 'MOVING')
+
+    async def test_isac_off_local_sensor_stops_ahead_and_resumes_when_clear(self):
+        gateway, control = self.setup_control()
+        alerts = await control.update([], set(), enabled=False, advance=True,
+                                      local_obstacles={(1, 0)})
+        self.assertEqual(gateway.fleet['a']['pos'], [0, 0])
+        self.assertEqual(gateway.fleet['a']['stop_reason'], 'LOCAL_OBSTACLE')
+        self.assertEqual(alerts[0]['reason'], 'LOCAL_OBSTACLE')
+        await control.update([], set(), enabled=False, advance=True, local_obstacles=set())
+        self.assertEqual(gateway.fleet['a']['pos'], [1, 0])
+
+    async def test_isac_off_does_not_anticipate_distant_or_rear_obstacles(self):
+        gateway, control = self.setup_control()
+        gateway.fleet['a']['pos'] = [1, 0]
+        await control.update([], set(), enabled=False, advance=True,
+                             local_obstacles={(0, 0), (4, 0)})
+        self.assertEqual(gateway.fleet['a']['pos'], [2, 0])
+        self.assertEqual(gateway.fleet['a']['status'], 'MOVING')
+
+    async def test_isac_off_hardware_still_requires_localization(self):
+        gateway, control = self.setup_control()
+        gateway.fleet['a']['mode'] = 'HARDWARE_ESP32'
+        gateway.connections['a'] = object()
+        await control.update([], set(), enabled=False)
+        self.assertEqual(gateway.fleet['a']['stop_reason'], 'WAITING_FOR_LOCALIZATION')
+        gateway.update_telemetry('a', dict(pos=[0,0], estimated_range_m=10.,
+            radial_velocity_mps=0., timestamp=time.time()))
+        await control.update([], set(), enabled=False)
+        self.assertEqual(gateway.fleet['a']['status'], 'MOVING')
+        self.assertEqual(gateway.fleet['a']['pos'], [0, 0])
+
     def setup_control(self, width=6, height=2):
         gateway = AGVGateway()
         gateway.fleet = {'a': dict(id='a', pos=[0, 0], goal=[5, 0], path=[], status='MOVING',

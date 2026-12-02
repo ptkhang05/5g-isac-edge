@@ -9,6 +9,63 @@ import edge_server.app as server
 
 
 class FrameFlowContracts(unittest.IsolatedAsyncioTestCase):
+    async def test_off_frame_moves_and_watchdog_does_not_stop_fresh_scene(self):
+        self.edge.agv_step_interval = 1
+        await server.toggle_isac(False)
+        before = {i: list(a['pos']) for i, a in self.edge.gateway.fleet.items()}
+        frame = self.frame()
+        frame['simulation_obstacles'] = []
+        await server.process_isac_frame(frame, 0)
+        await server.check_sensor_timeout()
+        self.assertTrue(any(a['pos'] != before[i] for i, a in self.edge.gateway.fleet.items()))
+        self.assertTrue(all(a['status']=='MOVING' for a in self.edge.gateway.fleet.values()))
+        self.assertEqual(self.edge.latest_snapshot['tracks'], [])
+        self.assertEqual(self.edge.latest_snapshot['dynamic_obstacles'], [])
+
+    async def test_off_local_obstacle_stops_only_the_vehicle_in_front_of_it(self):
+        await server.toggle_isac(False)
+        frame = self.frame()
+        frame['simulation_obstacles'] = [[2, 5]]
+        await server.process_isac_frame(frame, 0)
+        self.assertEqual(self.edge.gateway.fleet['AGV-01']['stop_reason'], 'LOCAL_OBSTACLE')
+        self.assertEqual(self.edge.gateway.fleet['AGV-02']['status'], 'MOVING')
+
+    async def test_off_does_not_use_radio_predictions_and_on_starts_with_new_tracks(self):
+        self.edge.tracker.step([dict(range_m=10., velocity_mps=1., snr_db=20.)])
+        await server.toggle_isac(False)
+        self.assertEqual(self.edge.tracker.tracks, {})
+        frame = self.frame(detections=[dict(range_m=1., velocity_mps=1., snr_db=20.)])
+        frame['simulation_obstacles'] = []
+        await server.process_isac_frame(frame, 0)
+        self.assertEqual(self.edge.latest_snapshot['tracks'], [])
+        await server.toggle_isac(True)
+        await server.process_isac_frame(self.frame(), 1)
+        self.assertEqual(self.edge.latest_snapshot['tracks'], [])
+
+    async def test_off_missing_scene_and_expired_source_still_stop(self):
+        await server.toggle_isac(False)
+        await server.process_isac_frame(self.frame(), 0)
+        self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in self.edge.gateway.fleet.values()))
+        frame = self.frame()
+        frame['simulation_obstacles'] = []
+        await server.process_isac_frame(frame, 0)
+        self.edge.last_frame_monotonic = time.monotonic()-2
+        await server.check_sensor_timeout()
+        self.assertTrue(all(a['stop_reason']=='SENSOR_TIMEOUT' for a in self.edge.gateway.fleet.values()))
+
+    async def test_off_rejects_malformed_scene_and_hardware_mode_cannot_supply_simulation_scene(self):
+        await server.toggle_isac(False)
+        for scene in (None, [[-1, 5]], [[1.5, 5]], [[True, 5]], [[1]], 'clear'):
+            with self.subTest(scene=scene):
+                frame = self.frame()
+                frame['simulation_obstacles'] = scene
+                await server.process_isac_frame(frame, 0)
+                self.assertTrue(all(a['stop_reason']=='INVALID_SENSOR_FRAME' for a in self.edge.gateway.fleet.values()))
+        frame = self.frame()
+        frame.update(mode='usrp', simulation_obstacles=[])
+        await server.process_isac_frame(frame, 0)
+        self.assertTrue(all(a['stop_reason']=='WAITING_FOR_LOCAL_SENSOR' for a in self.edge.gateway.fleet.values()))
+
     async def asyncSetUp(self):
         self.edge = server.EdgeState()
         self.state_patch = patch.object(server, 'state', self.edge)

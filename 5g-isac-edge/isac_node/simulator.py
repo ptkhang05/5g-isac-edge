@@ -10,6 +10,7 @@ class ISACChannelSimulator:
         self.t0 = time.time()
         self.target_speed = target_speed
         self.rng = np.random.default_rng(123)
+        self.obstacle_cells = []
 
     def simulate_echo(self, tx_grid: np.ndarray) -> np.ndarray:
         """Sinh tín hiệu thu Y[k, m] gồm rò rỉ TX-RX, vật cản tĩnh và 2 mục tiêu di động, rồi chuyển về time-domain."""
@@ -36,6 +37,10 @@ class ISACChannelSimulator:
         tau2 = 2.0 * r2 / SPEED_OF_LIGHT
         fd2 = 2.0 * v2 / self.cfg.wavelength
         h_worker = 0.20 * np.exp(-1j * 2 * np.pi * k_idx * df * tau2) * np.exp(1j * 2 * np.pi * m_idx * t_sym * fd2)
+
+        # Demo scene for the simulated local sensor, independent of radio
+        # detection. Shares the existing illustrative radial-to-yard projection.
+        self.obstacle_cells = [[min(19, max(0, int(r*.7))), 5] for r in (r1, r2)]
 
         noise = (
             self.rng.normal(0, 0.03, size=tx_grid.shape)

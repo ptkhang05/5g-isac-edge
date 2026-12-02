@@ -77,6 +77,8 @@ def main():
                 "detections": detections,
                 "rd_heatmap_db": downsample_rd_map(rd_power),
             }
+            if cfg.mode == "simulation":
+                payload["simulation_obstacles"] = sim.obstacle_cells
             pub.send_string(f"isac {json.dumps(payload)}")
 
             log_every = max(1, int(cfg.frame_rate_hz * 2))
