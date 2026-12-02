@@ -1,0 +1,17 @@
+**/node_modules/
+**/dist/
+**/.pio/
+**/__pycache__/
+**/.venv/
+**/.vscode/
+*.py[cod]
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+**/config_local.h
+**/results/
+*.log
