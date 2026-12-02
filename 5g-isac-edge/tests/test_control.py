@@ -136,3 +136,21 @@ class ControlContracts(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 1)
                 self.assertFalse(any(c.args[0]=='b' and c.args[1]['cmd']=='PATH_UPDATE' for c in gateway.send_command.await_args_list))
                 self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in gateway.fleet.values()))
+
+    async def test_resuming_hardware_is_checked_for_freshness_after_each_await(self):
+        gateway, control = self.setup_control()
+        gateway.fleet['b'] = dict(gateway.fleet['a'], id='b', pos=[0,1], goal=[5,1], estimated_range_m=30.)
+        for agv_id, agv in gateway.fleet.items():
+            agv.update(mode='HARDWARE_ESP32', radial_velocity_mps=0.)
+            gateway.connections[agv_id] = object()
+        gateway.fleet['b']['stop_reason'] = 'WAITING_FOR_LOCALIZATION'
+        b_age = [.28]
+        gateway.motion_age = lambda agv_id: b_age[0] if agv_id=='b' else 0.
+        async def delayed_a(agv_id, command):
+            if agv_id=='a' and command['cmd']=='PATH_UPDATE':
+                b_age[0] = .32
+            return True
+        gateway.send_command.side_effect = delayed_a
+        await control.update([], set(), advance=True)
+        self.assertFalse(any(c.args[0]=='b' and c.args[1]['cmd']=='PATH_UPDATE' for c in gateway.send_command.await_args_list))
+        self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in gateway.fleet.values()))
