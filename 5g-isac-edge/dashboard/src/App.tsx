@@ -89,48 +89,6 @@ export default function App() {
     await fetch(`${API_BASE}/api/sim/speed?step_interval=${interval}`, { method: "POST" });
   };
 
-  const exportLogCSV = async () => {
-    let events: any[] = [];
-    try {
-      const res = await fetch(`${API_BASE}/api/events?limit=200`);
-      const json = await res.json();
-      events = json.events ?? [];
-    } catch {
-      events = [];
-    }
-
-    const lines: string[] = [];
-    lines.push("SECTION,TIMESTAMP,FRAME_OR_AGV,TYPE_OR_TRACK_ID,ISAC_ENABLED,RANGE_OR_DIST_M,VEL_OR_TTC,SNR_OR_DETAIL");
-
-    if (data?.metrics) {
-      const km = data.metrics;
-      lines.push(
-        `KPI_SUMMARY,${new Date().toISOString()},FRAME_${data.frame_id},ALL,${data.isac_enabled},${km.max_detect_range_m},${km.avg_warning_ttc_s},"det=${km.isac_on_detections};miss=${km.isac_off_blind_misses};reroute=${km.reroutes_triggered};avoided=${km.collisions_avoided};latency_ms=${km.avg_reaction_ms}"`
-      );
-    }
-
-    for (const ev of events) {
-      const iso = ev.timestamp ? new Date(ev.timestamp * 1000).toISOString() : "";
-      lines.push(
-        `SAFETY_EVENT,${iso},${ev.agv_id},${ev.event_type},${Boolean(ev.isac_enabled)},${ev.distance_m ?? ""},${ev.ttc_s ?? ""},"${ev.detail ?? ""}"`
-      );
-    }
-
-    for (const tr of trackHistory) {
-      lines.push(
-        `GNN_TRACK,${tr.timestamp},FRAME_${tr.frame_id},Track#${tr.track_id}(${tr.confirmed ? "CONFIRMED" : "TENTATIVE"}),${data?.isac_enabled ?? true},${tr.range_m},${tr.velocity_mps},${tr.snr_db}dB`
-      );
-    }
-
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `5g_isac_edge_log_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const m = data?.metrics;
 
   return (
@@ -185,9 +143,10 @@ export default function App() {
             {paused ? "▶ Resume" : "⏸ Pause"}
           </button>
 
-          <button
-            onClick={exportLogCSV}
-            title="Exports current KPIs, up to 200 stored safety events, and the latest 150 track observations in this tab."
+          <a
+            href={`${API_BASE}/api/logs/export.csv`}
+            download
+            title="Downloads all track observations stored by the backend, current KPIs, and up to 200 recent safety events."
             style={{
               padding: "9px 14px",
               borderRadius: 8,
@@ -196,10 +155,12 @@ export default function App() {
               fontWeight: 600,
               background: "#0f172a",
               color: "#38bdf8",
+              textDecoration: "none",
+              fontSize: 13,
             }}
           >
             📥 Export Log (CSV)
-          </button>
+          </a>
 
           <button
             onClick={toggleISAC}
@@ -255,7 +216,7 @@ export default function App() {
           <h3 style={{ marginTop: 0, marginBottom: 8 }}>
             🎯 GNN Kalman Tracks ({m?.confirmed_tracks ?? 0} confirmed / {data?.tracks.length ?? 0} current)
           </h3>
-          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 8 }}>History: latest 150 observations in this tab. Reloading clears this history.</div>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 8 }}>Display: latest 150 observations in this tab. CSV includes the full saved track history across sessions.</div>
           <div style={{ maxHeight: 240, overflowY: "auto", paddingRight: 6 }}>
             {trackHistory.length === 0 ? (
               <div style={{ fontSize: 13, color: "#64748b" }}>Awaiting track data...</div>

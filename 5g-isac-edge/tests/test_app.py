@@ -72,11 +72,14 @@ class FrameFlowContracts(unittest.IsolatedAsyncioTestCase):
         self.state_patch.start()
         self.log_patch = patch.object(server, 'log_safety_event')
         self.log_patch.start()
+        self.track_log_patch = patch.object(server, 'log_track_observations')
+        self.track_log_patch.start()
         self.edge.gateway.send_command = AsyncMock()
 
     async def asyncTearDown(self):
         self.state_patch.stop()
         self.log_patch.stop()
+        self.track_log_patch.stop()
 
     def frame(self, stamp=None, detections=None):
         return dict(timestamp=time.time() if stamp is None else stamp, frame_id=1, mode='simulation',

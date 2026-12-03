@@ -59,6 +59,8 @@ npm --prefix 5g-isac-edge/dashboard run dev
 
 Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
 
+Nhấn **Export Log (CSV)** trên dashboard để tải toàn bộ lịch sử track đã được backend lưu, kể cả các phiên trước và khi không mở dashboard. Backend tự tạo/cập nhật database SQLite cục bộ khi khởi động; không xóa database nếu muốn giữ lịch sử. File CSV giữ timestamp nguồn ở UTC, mã phiên và thế hệ tracker để phân biệt track ID được dùng lại. Bản ghi mới phát sinh sau lúc bắt đầu tải sẽ có trong lần tải tiếp theo. Dashboard chỉ hiển thị 150 bản ghi gần nhất; CSV không bị giới hạn này và vẫn kèm KPI hiện tại cùng tối đa 200 sự kiện an toàn gần nhất. Track trước khi cài bản hỗ trợ lưu lịch sử không thể khôi phục.
+
 Khi cập nhật code, chạy lại lệnh cài `edge_server/requirements.txt` rồi khởi động lại backend, ISAC node và dashboard. Backend giữ xe dừng khi tạm dừng, mất luồng dữ liệu hoặc không tìm được đường hợp lệ; xe chạy lại khi nhận được dữ liệu mới và đường hợp lệ.
 
 Dùng nút **5G-ISAC: OFF** để chạy chế độ không hỗ trợ ISAC. AGV mô phỏng vẫn đi theo lộ trình và dừng khi cảm biến gần mô phỏng thấy vật cản phía trước trong 2 m; không dùng track ISAC để tránh từ xa. Đây là mô hình cảm biến lý tưởng dùng cảnh mô phỏng, chưa phải phép đo siêu âm thật. Giữ terminal simulation chạy cả khi OFF vì nó cấp cảnh và nhịp cập nhật cho demo; sau khi chuyển ON/OFF, xe chờ frame mới trước khi chạy tiếp. Khi nâng cấp từ bản cũ, cần khởi động lại cả ISAC node để có dữ liệu cảnh cho chế độ OFF.

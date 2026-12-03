@@ -3,8 +3,10 @@ import asyncio
 import json
 import math
 import os
+import sqlite3
 import sys
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Set
@@ -18,11 +20,14 @@ import zmq
 import zmq.asyncio
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from edge_server.agv_gateway import AGVGateway
 from edge_server.control import FleetController
-from edge_server.database import get_recent_events, init_db, log_safety_event
+from edge_server.database import (get_recent_events, get_track_history_end, init_db,
+                                  log_safety_event, log_track_observations)
 from edge_server.fleet_orchestrator import FleetOrchestrator
+from edge_server.log_export import stream_logs_csv
 from edge_server.safety_monitor import SafetyMonitor
 from edge_server.tracker import MultiTargetTracker
 
@@ -38,6 +43,8 @@ class EdgeState:
         self.gateway = AGVGateway()
         self.controller = FleetController(self.gateway, self.orchestrator, self.safety)
         self.frame_lock = asyncio.Lock()
+        self.session_id = uuid.uuid4().hex
+        self.tracker_generation = 0
         self.last_frame_monotonic = time.monotonic()
         self.last_source_stamp = None
         self.track_measurement_stamps = {}
@@ -158,6 +165,13 @@ async def _process_isac_frame(data, step_counter):
         trk.update(age_s=age, measurement_age_s=state.sensor_timeout_s+1 if measured is None else max(0., time.time()-measured))
     active = {t['track_id'] for t in tracks}
     state.track_measurement_stamps = {i: stamp for i, stamp in state.track_measurement_stamps.items() if i in active}
+    if tracks:
+        try:
+            await asyncio.to_thread(log_track_observations, state.session_id, state.tracker_generation,
+                                    data.get('frame_id'), stamp, state.isac_enabled, tracks)
+        except sqlite3.Error:
+            await stop_and_publish('TRACK_STORAGE_FAILED')
+            return
     if state.isac_enabled and detections:
         state.metrics['isac_on_detections'] += len(detections)
         state.metrics['max_detect_range_m'] = round(max(state.metrics['max_detect_range_m'],
@@ -249,6 +263,7 @@ async def toggle_isac(enabled: bool):
     async with state.frame_lock:
         if state.isac_enabled != enabled:
             state.tracker = MultiTargetTracker()
+            state.tracker_generation += 1
             state.track_measurement_stamps.clear()
             state.metrics['confirmed_tracks'] = 0
         state.isac_enabled = enabled
@@ -275,6 +290,20 @@ def set_sim_speed(step_interval: int = 8):
 @app.get("/api/events")
 def recent_events(limit: int = 200):
     return {"events": get_recent_events(limit=limit)}
+
+
+@app.get('/api/logs/export.csv')
+def export_logs_csv():
+    """Download all archived track states up to the start of this request."""
+    last_id = get_track_history_end()
+    contents = stream_logs_csv(dict(state.metrics), state.latest_snapshot.get('frame_id'),
+                              state.isac_enabled, state.session_id, state.tracker_generation,
+                              get_recent_events(limit=200), last_id)
+    filename = f'5g_isac_edge_log_{time.time_ns()}.csv'
+    return StreamingResponse(contents, media_type='text/csv; charset=utf-8', headers={
+        'Content-Disposition': f'attachment; filename="{filename}"',
+        'Cache-Control': 'no-store',
+    })
 
 
 @app.websocket("/ws/telemetry")

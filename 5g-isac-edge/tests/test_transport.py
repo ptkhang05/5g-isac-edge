@@ -1,5 +1,7 @@
 """Local-only ASGI + ZMQ + WebSocket integration; no radio or physical AGV."""
 import asyncio
+import csv
+import io
 import json
 from pathlib import Path
 import socket
@@ -86,6 +88,14 @@ class TransportContracts(unittest.IsolatedAsyncioTestCase):
                         await asyncio.to_thread(post, '/api/sim/pause?paused=true')
                         paused_off = await receive_until(ui, lambda d: d['paused'] and not d['isac_enabled'])
                         self.assertTrue(all(a['status']=='EMERGENCY_STOP' for a in paused_off['fleet']))
+                        def download_csv():
+                            with urlopen(f'http://127.0.0.1:{port}/api/logs/export.csv', timeout=3) as response:
+                                self.assertIn('attachment;', response.headers['Content-Disposition'])
+                                return response.read().decode('utf-8-sig')
+                        contents = await asyncio.to_thread(download_csv)
+                        archived = [r for r in csv.DictReader(io.StringIO(contents)) if r['SECTION']=='GNN_TRACK']
+                        self.assertEqual(len(archived), 4)
+                        self.assertEqual([r['FRAME_OR_AGV'] for r in archived], ['FRAME_0','FRAME_1','FRAME_2','FRAME_3'])
                 finally:
                     server.should_exit = True
                     await asyncio.wait_for(task, 5)
