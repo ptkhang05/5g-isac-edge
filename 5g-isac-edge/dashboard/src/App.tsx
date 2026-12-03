@@ -59,7 +59,7 @@ export default function App() {
       if (typeof snap.paused === "boolean") setPaused(snap.paused);
       if (typeof snap.agv_step_interval === "number") setStepInterval(snap.agv_step_interval);
       if (snap.tracks && snap.tracks.length > 0) {
-        const ts = new Date().toLocaleTimeString("vi-VN", { hour12: false });
+        const ts = new Date().toLocaleTimeString("en-GB", { hour12: false });
         const entries: TrackLogEntry[] = snap.tracks.map((t) => ({
           ...t,
           frame_id: snap.frame_id,
@@ -140,16 +140,16 @@ export default function App() {
           <h1 style={{ margin: 0, fontSize: 24 }}>🚢 5G-ISAC-EDGE — Smart Port Orchestrator</h1>
           <span style={{ color: "#94a3b8", fontSize: 13 }}>
             REV WIC 2026 | Mode: {data?.mode ?? "Connecting..."} | Frame #{data?.frame_id ?? 0} |{" "}
-            {paused ? "⏸️ Đang tạm dừng" : "▶️ Đang chạy"}
+            {paused ? "⏸️ Paused" : "▶️ Running"}
           </span>
         </div>
 
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", background: "#1e293b", borderRadius: 8, padding: 4, gap: 4 }}>
             {[
-              { label: "0.5x (Chậm)", val: 16 },
-              { label: "1x (Vừa)", val: 8 },
-              { label: "2x (Nhanh)", val: 4 },
+              { label: "0.5x (Slow)", val: 16 },
+              { label: "1x (Normal)", val: 8 },
+              { label: "2x (Fast)", val: 4 },
             ].map((opt) => (
               <button
                 key={opt.val}
@@ -182,11 +182,12 @@ export default function App() {
               color: paused ? "#0b1120" : "#f8fafc",
             }}
           >
-            {paused ? "▶ Tiếp tục" : "⏸ Tạm dừng"}
+            {paused ? "▶ Resume" : "⏸ Pause"}
           </button>
 
           <button
             onClick={exportLogCSV}
+            title="Exports current KPIs, up to 200 stored safety events, and the latest 150 track observations in this tab."
             style={{
               padding: "9px 14px",
               borderRadius: 8,
@@ -212,17 +213,17 @@ export default function App() {
               color: "#0b1120",
             }}
           >
-            {data?.isac_enabled ? "5G-ISAC: ON (Active Sensing)" : "5G-ISAC: OFF (Blind Mode)"}
+            {data?.isac_enabled ? "5G-ISAC: ON (Active Sensing)" : "5G-ISAC: OFF (Local Sensing)"}
           </button>
         </div>
       </header>
 
-      <div role="group" aria-label="Trạng thái đội xe" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
+      <div role="group" aria-label="Fleet status" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
         {[{ id: "AGV-01", label: "AGV 1" }, { id: "AGV-02", label: "AGV 2" }].map(({ id, label }) => {
           const agv = data?.fleet.find((item) => item.id === id);
           const moving = agv?.status === "MOVING" || agv?.status === "REROUTING";
           const color = !agv ? "#94a3b8" : moving ? "#4ade80" : "#f87171";
-          const status = !agv ? "Chờ dữ liệu" : moving ? "Đang chạy" : "Đang dừng";
+          const status = !agv ? "Awaiting data" : moving ? "Moving" : "Stopped";
           return (
             <div key={id} role="status" aria-label={`${label}: ${status}`} style={{
               height: 76, boxSizing: "border-box", padding: "12px 16px", borderRadius: 8,
@@ -252,11 +253,12 @@ export default function App() {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1.35fr", gap: 20, marginTop: 20 }}>
         <div style={{ background: "#1e293b", padding: 16, borderRadius: 12, display: "flex", flexDirection: "column" }}>
           <h3 style={{ marginTop: 0, marginBottom: 8 }}>
-            🎯 GNN Kalman Tracks ({m?.confirmed_tracks ?? 0} xác nhận / {data?.tracks.length ?? 0} hiện tại)
+            🎯 GNN Kalman Tracks ({m?.confirmed_tracks ?? 0} confirmed / {data?.tracks.length ?? 0} current)
           </h3>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 8 }}>History: latest 150 observations in this tab. Reloading clears this history.</div>
           <div style={{ maxHeight: 240, overflowY: "auto", paddingRight: 6 }}>
             {trackHistory.length === 0 ? (
-              <div style={{ fontSize: 13, color: "#64748b" }}>Đang chờ dữ liệu track...</div>
+              <div style={{ fontSize: 13, color: "#64748b" }}>Awaiting track data...</div>
             ) : (
               trackHistory.map((t, idx) => (
                 <div
@@ -282,43 +284,43 @@ export default function App() {
         </div>
 
         <div style={{ background: "#1e293b", padding: 16, borderRadius: 12 }}>
-          <h3 style={{ marginTop: 0, marginBottom: 10 }}>📊 Benchmark KPI: 5G-ISAC-EDGE vs Không có ISAC</h3>
+          <h3 style={{ marginTop: 0, marginBottom: 10 }}>📊 Runtime Metrics: ISAC vs No ISAC</h3>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
               <tr style={{ borderBottom: "1px solid #475569", color: "#94a3b8", textAlign: "left" }}>
-                <th style={{ padding: "6px 4px" }}>Chỉ số KPI</th>
+                <th style={{ padding: "6px 4px" }}>Metric</th>
                 <th style={{ padding: "6px 4px", color: "#22c55e" }}>5G-ISAC-EDGE</th>
-                <th style={{ padding: "6px 4px", color: "#f87171" }}>No-ISAC (Siêu âm)</th>
+                <th style={{ padding: "6px 4px", color: "#f87171" }}>No ISAC (Local Sensor)</th>
               </tr>
             </thead>
             <tbody>
               <tr style={{ borderBottom: "1px solid #334155" }}>
-                <td style={{ padding: "6px 4px" }}>Tầm phát hiện hiệu dụng</td>
+                <td style={{ padding: "6px 4px" }} title="Largest raw detection range since backend startup. May include false detections; this is not a validated sensing range.">Farthest raw detection (session)</td>
                 <td style={{ padding: "6px 4px" }}><b>{m?.max_detect_range_m ? `${m.max_detect_range_m} m` : "—"}</b></td>
-                <td style={{ padding: "6px 4px" }}>≤ 2.0 m (bị che khuất)</td>
+                <td style={{ padding: "6px 4px" }}>2.0 m (simulated local sensor)</td>
               </tr>
               <tr style={{ borderBottom: "1px solid #334155" }}>
-                <td style={{ padding: "6px 4px" }}>Thời gian cảnh báo sớm (TTC)</td>
+                <td style={{ padding: "6px 4px" }}>Radial TTC at stop (smoothed)</td>
                 <td style={{ padding: "6px 4px" }}><b>{m?.avg_warning_ttc_s ? `${m.avg_warning_ttc_s} s` : "—"}</b></td>
-                <td style={{ padding: "6px 4px" }}>~0.42–0.87 s (phanh gấp)</td>
+                <td style={{ padding: "6px 4px" }}>Not measured</td>
               </tr>
               <tr style={{ borderBottom: "1px solid #334155" }}>
-                <td style={{ padding: "6px 4px" }}>Độ trễ xử lý Edge (URLLC)</td>
+                <td style={{ padding: "6px 4px" }}>Edge processing time (smoothed)</td>
                 <td style={{ padding: "6px 4px" }}><b>{m?.avg_reaction_ms ?? 0} ms</b></td>
-                <td style={{ padding: "6px 4px" }}>Chỉ phản ứng tại chỗ</td>
+                <td style={{ padding: "6px 4px" }}>Onboard response (not measured)</td>
               </tr>
               <tr style={{ borderBottom: "1px solid #334155" }}>
-                <td style={{ padding: "6px 4px" }}>Phát hiện / Bỏ sót mù (NLOS)</td>
-                <td style={{ padding: "6px 4px" }}><b>{m?.isac_on_detections ?? 0}</b> phát hiện</td>
-                <td style={{ padding: "6px 4px" }}><b>{m?.isac_off_blind_misses ?? 0}</b> lần bỏ sót</td>
+                <td style={{ padding: "6px 4px" }}>Radio detections / ignored while OFF</td>
+                <td style={{ padding: "6px 4px" }}><b>{m?.isac_on_detections ?? 0}</b> detections</td>
+                <td style={{ padding: "6px 4px" }}><b>{m?.isac_off_blind_misses ?? 0}</b> ignored</td>
               </tr>
               <tr style={{ borderBottom: "1px solid #334155" }}>
-                <td style={{ padding: "6px 4px" }}>Điều phối tránh va chạm mượt</td>
-                <td style={{ padding: "6px 4px" }}><b>{m?.reroutes_triggered ?? 0}</b> re-route | <b>{m?.collisions_avoided ?? 0}</b> cảnh báo sớm</td>
-                <td style={{ padding: "6px 4px" }}>0 (độc lập, dễ deadlock)</td>
+                <td style={{ padding: "6px 4px" }}>Obstacle frames / early stop warnings</td>
+                <td style={{ padding: "6px 4px" }}><b>{m?.reroutes_triggered ?? 0}</b> frames | <b>{m?.collisions_avoided ?? 0}</b> warnings</td>
+                <td style={{ padding: "6px 4px" }}>No ISAC-based rerouting</td>
               </tr>
               <tr>
-                <td style={{ padding: "6px 4px" }}>Thuật toán lõi đang chạy</td>
+                <td style={{ padding: "6px 4px" }}>Core algorithms</td>
                 <td style={{ padding: "6px 4px" }} colSpan={2}>
                   <span style={{ color: "#38bdf8" }}>MMSE + 2D-FFT</span> · <span style={{ color: "#a78bfa" }}>GNN Hungarian</span> · <span style={{ color: "#34d399" }}>Space-Time A*</span>
                 </td>

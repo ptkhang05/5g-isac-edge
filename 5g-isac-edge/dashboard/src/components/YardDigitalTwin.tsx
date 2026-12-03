@@ -51,7 +51,7 @@ export const YardDigitalTwin: React.FC<Props> = ({
 
         {fleet.map((agv) => (
           <g key={agv.id}>
-            <title>{agv.id} — {agv.status === "EMERGENCY_STOP" ? "Đang dừng" : agv.status}</title>
+            <title>{agv.id} — {agv.status === "EMERGENCY_STOP" ? "Stopped" : agv.status}</title>
             {agv.path.length > 1 && (
               <polyline
                 fill="none"
