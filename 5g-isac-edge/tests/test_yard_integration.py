@@ -21,6 +21,39 @@ from edge_server.yard_simulation import YardSimulation
 
 
 class YardIntegration(unittest.IsolatedAsyncioTestCase):
+    async def test_collision_is_flushed_before_next_telemetry_second(self):
+        task = asyncio.create_task(server.yard_loop())
+        try:
+            await asyncio.sleep(0.15)
+            car = self.edge.yard.vehicles["AGV-01"]
+            self.edge.yard.set_obstacle("overlap", car.x, car.y)
+            await asyncio.sleep(0.15)
+            self.assertTrue(self.edge.yard.crashed)
+            self.assertEqual(self.edge.yard.pending_events, [])
+            events = [
+                r[4]
+                for r in yard_history.records_until(yard_history.history_end())
+                if r[2] == "events"
+            ]
+            self.assertTrue(any(e["kind"] == "COLLISION" for e in events))
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    async def test_zip_request_flushes_paused_transition_before_cutoff(self):
+        self.edge.paused = True
+        self.edge.yard.event("LANE_CLOSURE", detail="test")
+        with patch.object(server, "export_logs_with_figures", return_value="archive"):
+            self.assertEqual(await server.download_logs_with_figures(), "archive")
+        self.assertEqual(self.edge.yard.pending_events, [])
+        self.assertTrue(
+            any(
+                r[2] == "events" and r[4]["kind"] == "LANE_CLOSURE"
+                for r in yard_history.records_until(yard_history.history_end())
+            )
+        )
+
     async def test_runtime_clock_runs_without_rf_and_pause_is_exact(self):
         task = asyncio.create_task(server.yard_loop())
         try:

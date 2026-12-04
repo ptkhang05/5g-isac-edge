@@ -290,7 +290,8 @@ async def yard_loop():
                 while accumulator>=1:
                     state.yard.tick(enabled=state.isac_enabled)
                     accumulator-=1
-            if state.yard.steps//20 != last_recorded_step:
+            if (state.yard.steps//20 != last_recorded_step or
+                    (state.yard.crashed and state.yard.pending_events)):
                 try:
                     await persist_yard()
                     state.simulation_error=''
@@ -409,6 +410,19 @@ def export_logs_csv():
 
 
 @app.get('/api/logs/export.zip')
+async def download_logs_with_figures():
+    # Capture transitions made while paused and the last partial telemetry second.
+    if state.yard is not None:
+        async with state.frame_lock:
+            try:
+                await persist_yard()
+            except sqlite3.Error as exc:
+                state.paused=True
+                state.simulation_error='SIMULATION_STORAGE_FAILED: paused; check disk/database'
+                raise HTTPException(503,'Simulation history could not be saved; retry after storage recovery') from exc
+    return await asyncio.to_thread(export_logs_with_figures)
+
+
 def export_logs_with_figures():
     """Build figures from one fixed CSV snapshot, then download both as ZIP."""
     directory = tempfile.TemporaryDirectory(prefix='isac-figure-export-')
