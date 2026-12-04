@@ -59,11 +59,22 @@ npm --prefix 5g-isac-edge/dashboard run dev
 
 Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
 
-Nhấn **Export CSV + Figures** trên dashboard để tải ZIP gồm `logs.csv` và ba figure PNG range, velocity, SNR theo thời gian. Figure được vẽ từ chính CSV trong ZIP; dữ liệu điểm vẽ ở `figures/plot_data.csv`, danh tính session/generation/track và quy tắc chọn ở `manifest.json`. Để dễ đọc, figure chọn tối đa 12 track có nhiều observation nhất và tối đa 2.000 điểm/track (giữ điểm đầu/cuối); CSV không bị rút gọn. Không có track thì figure ghi rõ chưa có dữ liệu. Endpoint `/api/logs/export.csv` vẫn tải CSV riêng. CSV chứa toàn bộ lịch sử track đã được backend lưu, kể cả các phiên trước và khi không mở dashboard. Backend tự tạo/cập nhật database SQLite cục bộ khi khởi động; không xóa database nếu muốn giữ lịch sử. File CSV giữ timestamp nguồn ở UTC, mã phiên và thế hệ tracker để phân biệt track ID được dùng lại. Bản ghi mới phát sinh sau lúc bắt đầu tải sẽ có trong lần tải tiếp theo. Dashboard chỉ hiển thị 150 bản ghi gần nhất; CSV không bị giới hạn này và vẫn kèm KPI hiện tại cùng tối đa 200 sự kiện an toàn gần nhất. Track trước khi cài bản hỗ trợ lưu lịch sử không thể khôi phục.
+Backend mặc định chạy bãi container tổng hợp 160 × 100 m với hai AGV. Không cần terminal RF để xe chạy; terminal 1 cung cấp phần chẩn đoán RF riêng. Nút **Synthetic sensing: WIDE / LOCAL** chuyển cảm biến 2D mô phỏng giữa phạm vi 35 m và cảm biến gần 2 m tính từ thân xe. Khi LOCAL, xe giảm tốc để phù hợp tầm quan sát. Đường nét đứt là tuyến dự kiến và đường bao cảm biến; không phải phép đo vị trí 2D từ sóng RF. Pause đóng băng đồng hồ mô phỏng; các nút 0.5x/1x/2x thay tốc độ đồng hồ, giữ bước vật lý 50 ms.
 
-Khi cập nhật code, chạy lại lệnh cài `edge_server/requirements.txt` rồi khởi động lại backend, ISAC node và dashboard. Backend giữ xe dừng khi tạm dừng, mất luồng dữ liệu hoặc không tìm được đường hợp lệ; xe chạy lại khi nhận được dữ liệu mới và đường hợp lệ.
+Xe tự thực hiện lấy/trả container, chờ cẩu và đi sạc. Dashboard hiển thị pin, pha nhiệm vụ, tốc độ, quãng đường và lý do chờ. Dùng **Lane control → Close lane / Reopen lane** để thử khóa đường: tuyến đã được chiếm được chạy hết trước, tuyến mới tránh làn khóa. Xe chờ nếu không có đường hợp lệ. Điều phối hiện khóa toàn bộ tuyến, nên chỉ một xe di chuyển tại một thời điểm; xe kia vẫn có thể bốc dỡ hoặc sạc. Đây là cấu hình bảo thủ của prototype, không phải mô hình thông lượng cảng đã hiệu chuẩn. Thông số kích thước, động học, năng lượng và cảm biến được lưu cùng lần chạy; sửa các mặc định ở `yard_simulation.py` nếu cần tạo kịch bản khác.
 
-Dùng nút **5G-ISAC: OFF** để chạy chế độ không hỗ trợ ISAC. AGV mô phỏng vẫn đi theo lộ trình và dừng khi cảm biến gần mô phỏng thấy vật cản phía trước trong 2 m; không dùng track ISAC để tránh từ xa. Đây là mô hình cảm biến lý tưởng dùng cảnh mô phỏng, chưa phải phép đo siêu âm thật. Giữ terminal simulation chạy cả khi OFF vì nó cấp cảnh và nhịp cập nhật cho demo; sau khi chuyển ON/OFF, xe chờ frame mới trước khi chạy tiếp. Khi nâng cấp từ bản cũ, cần khởi động lại cả ISAC node để có dữ liệu cảnh cho chế độ OFF.
+Nhấn **Export CSV + Figures** để tải ZIP gồm:
+
+- `logs.csv`: toàn bộ lịch sử track RF đã lưu, kể cả phiên trước; `figures/` chứa figure range, velocity, SNR và CSV điểm vẽ. Figure chọn tối đa 12 track và 2.000 điểm/track; CSV đầy đủ không bị rút gọn.
+- `yard/telemetry.csv`: lịch sử vận hành bãi được lấy mẫu mỗi giây mô phỏng, không phụ thuộc tab dashboard. `jobs.csv`, `events.csv`, `config.csv` chứa nhiệm vụ, các chuyển trạng thái và cấu hình/seed theo run ID. Các PNG pin, tốc độ, quãng đường, số nhiệm vụ dùng dữ liệu từ CSV này; `yard/plot_data.csv` giữ đúng điểm vẽ. Figure chọn tối đa 12 chuỗi xe/run, 2.000 điểm/chuỗi; CSV giữ toàn bộ bản ghi đã lưu tại mốc export.
+
+Backend tự tạo/cập nhật SQLite cục bộ; giữ database nếu muốn giữ lịch sử. Bản ghi sau mốc bắt đầu tải nằm trong lần export tiếp theo. `/api/logs/export.csv` vẫn tải CSV track RF riêng. Dashboard chỉ giữ 150 observation RF để hiển thị. Khi chưa có dữ liệu, figure ghi rõ trạng thái trống. Không thể khôi phục các bản ghi từ trước khi cài tính năng lưu lịch sử.
+
+Khi cập nhật code, chạy lại lệnh cài requirements rồi khởi động lại backend, ISAC node và dashboard. Để đổi seed, đặt biến môi trường trước khi chạy backend, ví dụ PowerShell:
+
+```powershell
+$env:YARD_SEED = '42'
+```
 
 Nếu backend chạy ở địa chỉ/cổng khác, đặt `VITE_EDGE_API_URL` trong file `5g-isac-edge/dashboard/.env.local`, rồi khởi động lại Vite. Ví dụ cho backend cục bộ cổng 8001:
 
@@ -72,6 +83,14 @@ VITE_EDGE_API_URL=http://localhost:8001
 ```
 
 ## 3. Firmware ESP32 (tùy chọn)
+
+Chế độ bãi tổng hợp từ chối kết nối xe thật. Để chạy chế độ RF/điều khiển ESP32 hoặc demo lưới cũ, đặt biến môi trường rồi khởi động lại backend:
+
+```powershell
+$env:YARD_SIMULATION = '0'
+```
+
+Trên Linux/macOS dùng `export YARD_SIMULATION=0`. Để quay lại bãi mới, đặt giá trị `1`. Chế độ cũ cần nguồn RF hợp lệ liên tục; mất dữ liệu thì xe dừng. Khi ISAC OFF, giữ ISAC node ở simulation để cung cấp cảnh cho cảm biến gần mô phỏng.
 
 Copy `5g-isac-edge/agv_firmware/src/config_local.example.h` thành `config_local.h` trong cùng thư mục. Điền SSID, mật khẩu, IP máy backend và mã AGV. Git bỏ qua file này.
 
@@ -100,6 +119,14 @@ Chỉ thêm `self_track_id` khi nguồn định vị đã xác định chắc tr
 ## 4. Chạy benchmark
 
 Làm theo [hướng dẫn benchmark](5g-isac-edge/benchmarks/research/README.md).
+
+Để chạy so sánh Wide/Local trong bãi metric mới:
+
+```sh
+python -B 5g-isac-edge/benchmarks/yard/run.py --duration 1200 --seeds 1 2 3 --output results/yard
+```
+
+Mỗi seed chạy 1.200 giây mô phỏng ở mỗi chế độ, lưu CSV telemetry, cấu hình, jobs/events và `summary.json`. Dùng `--no-obstacles` để kiểm tra vận hành không có pedestrian. So sánh này gồm cả thay đổi cảm biến và giới hạn tốc độ Local; không diễn giải chênh lệch thành hiệu quả 5G đã đo thực tế.
 
 ## 5. Build dashboard
 

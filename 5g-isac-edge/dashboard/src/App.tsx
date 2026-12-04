@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { RangeDopplerMap } from "./components/RangeDopplerMap";
 import { YardDigitalTwin } from "./components/YardDigitalTwin";
+import { TerminalYard, YardState } from "./components/TerminalYard";
 
 // Vite 5 environment variables: https://v5.vite.dev/guide/env-and-mode
 const API_BASE = (import.meta.env.VITE_EDGE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
@@ -43,6 +44,9 @@ interface TelemetrySnapshot {
   dynamic_obstacles: [number, number][];
   alerts: { agv_id: string; distance_m: number; ttc_s: number; action: string }[];
   metrics: TelemetryMetrics;
+  yard?: YardState;
+  rf_status?: string;
+  simulation_error?: string;
 }
 
 export default function App() {
@@ -50,6 +54,7 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   const [stepInterval, setStepInterval] = useState(8);
   const [trackHistory, setTrackHistory] = useState<TrackLogEntry[]>([]);
+  const lastFrame = useRef<number | null>(null);
 
   useEffect(() => {
     const ws = new WebSocket(`${WS_BASE}/ws/telemetry`);
@@ -58,7 +63,8 @@ export default function App() {
       setData(snap);
       if (typeof snap.paused === "boolean") setPaused(snap.paused);
       if (typeof snap.agv_step_interval === "number") setStepInterval(snap.agv_step_interval);
-      if (snap.tracks && snap.tracks.length > 0) {
+      if (snap.tracks && snap.tracks.length > 0 && snap.frame_id !== lastFrame.current) {
+        lastFrame.current = snap.frame_id;
         const ts = new Date().toLocaleTimeString("en-GB", { hour12: false });
         const entries: TrackLogEntry[] = snap.tracks.map((t) => ({
           ...t,
@@ -146,7 +152,7 @@ export default function App() {
           <a
             href={`${API_BASE}/api/logs/export.zip`}
             download
-            title="Downloads a ZIP with the complete saved CSV and PNG figures for range, velocity and SNR. Figures show up to 12 tracks; the CSV remains complete."
+            title="Downloads full saved RF track CSV plus synthetic yard telemetry, jobs, events, configuration and figures. Only figure series are sampled; CSV history remains complete."
             style={{
               padding: "9px 14px",
               borderRadius: 8,
@@ -174,7 +180,8 @@ export default function App() {
               color: "#0b1120",
             }}
           >
-            {data?.isac_enabled ? "5G-ISAC: ON (Active Sensing)" : "5G-ISAC: OFF (Local Sensing)"}
+            {data?.yard ? (data.isac_enabled ? "Synthetic sensing: WIDE" : "Synthetic sensing: LOCAL") :
+              data?.isac_enabled ? "5G-ISAC: ON (Active Sensing)" : "5G-ISAC: OFF (Local Sensing)"}
           </button>
         </div>
       </header>
@@ -182,7 +189,7 @@ export default function App() {
       <div role="group" aria-label="Fleet status" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
         {[{ id: "AGV-01", label: "AGV 1" }, { id: "AGV-02", label: "AGV 2" }].map(({ id, label }) => {
           const agv = data?.fleet.find((item) => item.id === id);
-          const moving = agv?.status === "MOVING" || agv?.status === "REROUTING";
+          const moving = !paused && (agv?.status === "MOVING" || agv?.status === "REROUTING");
           const color = !agv ? "#94a3b8" : moving ? "#4ade80" : "#f87171";
           const status = !agv ? "Awaiting data" : moving ? "Moving" : "Stopped";
           return (
@@ -202,16 +209,20 @@ export default function App() {
         })}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr", gap: 20 }}>
+      {data?.yard && <TerminalYard yard={data.yard} enabled={data.isac_enabled} paused={paused} api={API_BASE} />}
+      {data?.yard && <div style={{ color: data.simulation_error ? '#f87171' : '#94a3b8', fontSize: 12, marginBottom: 10 }}>
+        {data.simulation_error || `RF diagnostics · ${data.rf_status} · range-only estimates do not locate yard obstacles or control these synthetic vehicles.`}
+      </div>}
+      <div style={{ display: "grid", gridTemplateColumns: data?.yard ? "1fr" : "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 20 }}>
         <RangeDopplerMap heatmap={data?.rd_heatmap_db ?? []} isacEnabled={data?.isac_enabled ?? false} />
-        <YardDigitalTwin
+        {!data?.yard && <YardDigitalTwin
           fleet={data?.fleet ?? []}
           staticObstacles={data?.static_obstacles ?? []}
           dynamicObstacles={data?.dynamic_obstacles ?? []}
-        />
+        />}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.35fr", gap: 20, marginTop: 20 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 20, marginTop: 20 }}>
         <div style={{ background: "#1e293b", padding: 16, borderRadius: 12, display: "flex", flexDirection: "column" }}>
           <h3 style={{ marginTop: 0, marginBottom: 8 }}>
             🎯 GNN Kalman Tracks ({m?.confirmed_tracks ?? 0} confirmed / {data?.tracks.length ?? 0} current)
@@ -245,7 +256,7 @@ export default function App() {
         </div>
 
         <div style={{ background: "#1e293b", padding: 16, borderRadius: 12 }}>
-          <h3 style={{ marginTop: 0, marginBottom: 10 }}>📊 Runtime Metrics: ISAC vs No ISAC</h3>
+          <h3 style={{ marginTop: 0, marginBottom: 10 }}>📊 RF Processing Diagnostics</h3>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
               <tr style={{ borderBottom: "1px solid #475569", color: "#94a3b8", textAlign: "left" }}>
@@ -283,7 +294,7 @@ export default function App() {
               <tr>
                 <td style={{ padding: "6px 4px" }}>Core algorithms</td>
                 <td style={{ padding: "6px 4px" }} colSpan={2}>
-                  <span style={{ color: "#38bdf8" }}>MMSE + 2D-FFT</span> · <span style={{ color: "#a78bfa" }}>GNN Hungarian</span> · <span style={{ color: "#34d399" }}>Space-Time A*</span>
+                  <span style={{ color: "#38bdf8" }}>MMSE + 2D-FFT</span> · <span style={{ color: "#a78bfa" }}>GNN Hungarian</span> · <span style={{ color: "#34d399" }}>{data?.yard ? 'Directed Dijkstra + bounded turns' : 'Space-Time A*'}</span>
                 </td>
               </tr>
             </tbody>
