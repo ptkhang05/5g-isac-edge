@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import io
+import zipfile
 import json
 from pathlib import Path
 import socket
@@ -96,6 +97,14 @@ class TransportContracts(unittest.IsolatedAsyncioTestCase):
                         archived = [r for r in csv.DictReader(io.StringIO(contents)) if r['SECTION']=='GNN_TRACK']
                         self.assertEqual(len(archived), 4)
                         self.assertEqual([r['FRAME_OR_AGV'] for r in archived], ['FRAME_0','FRAME_1','FRAME_2','FRAME_3'])
+                        def download_zip():
+                            with urlopen(f'http://127.0.0.1:{port}/api/logs/export.zip',timeout=15) as response:
+                                self.assertEqual(response.headers.get_content_type(),'application/zip')
+                                return response.read()
+                        bundle=await asyncio.to_thread(download_zip)
+                        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+                            self.assertEqual(json.loads(archive.read('manifest.json'))['track_observations'],4)
+                            self.assertTrue(archive.read('figures/range.png').startswith(b'\x89PNG'))
                 finally:
                     server.should_exit = True
                     await asyncio.wait_for(task, 5)

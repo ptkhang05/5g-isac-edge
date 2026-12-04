@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import time
+import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +21,8 @@ import zmq
 import zmq.asyncio
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from edge_server.agv_gateway import AGVGateway
 from edge_server.control import FleetController
@@ -28,6 +30,7 @@ from edge_server.database import (get_recent_events, get_track_history_end, init
                                   log_safety_event, log_track_observations)
 from edge_server.fleet_orchestrator import FleetOrchestrator
 from edge_server.log_export import stream_logs_csv
+from edge_server.figure_export import build_figure_archive
 from edge_server.safety_monitor import SafetyMonitor
 from edge_server.tracker import MultiTargetTracker
 
@@ -304,6 +307,25 @@ def export_logs_csv():
         'Content-Disposition': f'attachment; filename="{filename}"',
         'Cache-Control': 'no-store',
     })
+
+
+@app.get('/api/logs/export.zip')
+def export_logs_with_figures():
+    """Build figures from one fixed CSV snapshot, then download both as ZIP."""
+    directory = tempfile.TemporaryDirectory(prefix='isac-figure-export-')
+    try:
+        last_id = get_track_history_end()
+        contents = stream_logs_csv(dict(state.metrics), state.latest_snapshot.get('frame_id'),
+                                  state.isac_enabled, state.session_id, state.tracker_generation,
+                                  get_recent_events(limit=200), last_id)
+        archive = build_figure_archive(contents, Path(directory.name))
+        return FileResponse(archive,media_type='application/zip',
+                            filename=f'5g_isac_edge_export_{time.time_ns()}.zip',
+                            headers={'Cache-Control':'no-store'},
+                            background=BackgroundTask(directory.cleanup))
+    except Exception:
+        directory.cleanup()
+        raise
 
 
 @app.websocket("/ws/telemetry")

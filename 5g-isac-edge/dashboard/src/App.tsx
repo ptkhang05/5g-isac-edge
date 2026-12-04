@@ -144,9 +144,9 @@ export default function App() {
           </button>
 
           <a
-            href={`${API_BASE}/api/logs/export.csv`}
+            href={`${API_BASE}/api/logs/export.zip`}
             download
-            title="Downloads all track observations stored by the backend, current KPIs, and up to 200 recent safety events."
+            title="Downloads a ZIP with the complete saved CSV and PNG figures for range, velocity and SNR. Figures show up to 12 tracks; the CSV remains complete."
             style={{
               padding: "9px 14px",
               borderRadius: 8,
@@ -159,7 +159,7 @@ export default function App() {
               fontSize: 13,
             }}
           >
-            📥 Export Log (CSV)
+            📥 Export CSV + Figures
           </a>
 
           <button

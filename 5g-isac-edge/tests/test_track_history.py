@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
+import json
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -100,6 +102,17 @@ class TrackHistoryContracts(unittest.IsolatedAsyncioTestCase):
         database.init_db()
         rows = await self.exported_rows()
         self.assertTrue(any(r['SECTION']=='SAFETY_EVENT' and r['SNR_OR_DETAIL']=='existing' for r in rows))
+
+    async def test_zip_snapshot_and_temporary_export_are_cleaned_after_response(self):
+        database.log_track_observations('run',0,0,1000.,True,[observation()])
+        response=server.export_logs_with_figures()
+        path=Path(response.path)
+        try:
+            with zipfile.ZipFile(path) as archive:
+                self.assertEqual(json.loads(archive.read('manifest.json'))['track_observations'],1)
+        finally:
+            await response.background()
+        self.assertFalse(path.parent.exists())
 
     async def test_storage_failure_stops_frame_instead_of_silently_losing_history(self):
         before = {i:list(a['pos']) for i,a in self.edge.gateway.fleet.items()}
