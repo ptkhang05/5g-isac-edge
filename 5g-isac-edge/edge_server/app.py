@@ -19,7 +19,7 @@ if _ROOT_DIR not in sys.path:
 
 import zmq
 import zmq.asyncio
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -33,6 +33,9 @@ from edge_server.log_export import stream_logs_csv
 from edge_server.figure_export import build_figure_archive
 from edge_server.safety_monitor import SafetyMonitor
 from edge_server.tracker import MultiTargetTracker
+from edge_server.yard_simulation import YardSimulation
+from edge_server.yard_history import (init_history, append_records, history_end,
+                                      telemetry_rows, add_yard_export)
 
 
 class EdgeState:
@@ -54,6 +57,10 @@ class EdgeState:
         self.sensor_timeout_s = 1.0
         self.ui_clients: Set[WebSocket] = set()
         self.latest_snapshot: Dict = {}
+        self.yard = None  # Enabled only at startup; legacy unit/hardware path stays independent.
+        self.rf_snapshot = {}
+        self.rf_status = 'WAITING_FOR_RF'
+        self.simulation_error = ''
         self.metrics = {
             "isac_on_detections": 0,
             "isac_off_blind_misses": 0,
@@ -79,6 +86,10 @@ async def publish_snapshot(snapshot):
 
 
 async def stop_and_publish(reason):
+    if state.yard is not None:
+        state.rf_status = reason
+        await publish_yard_snapshot()
+        return
     alerts = await state.controller.stop_all(reason)
     snapshot = dict(state.latest_snapshot)
     snapshot.setdefault('tracks', [])
@@ -95,6 +106,11 @@ async def stop_and_publish(reason):
 
 
 async def check_sensor_timeout():
+    if state.yard is not None:
+        if time.monotonic()-state.last_frame_monotonic > state.sensor_timeout_s:
+            state.rf_status = 'RF_TIMEOUT'
+            state.rf_snapshot = {}
+        return
     if state.paused:
         await stop_and_publish('PAUSED')
     elif time.monotonic()-state.last_frame_monotonic > state.sensor_timeout_s:
@@ -182,6 +198,12 @@ async def _process_isac_frame(data, step_counter):
     elif not state.isac_enabled:
         state.metrics['isac_off_blind_misses'] += len(raw_dets)
     state.metrics['confirmed_tracks'] = sum(1 for t in tracks if t.get('confirmed'))
+    if state.yard is not None:
+        state.rf_status = 'RF_LIVE'
+        state.rf_snapshot = dict(frame_id=data.get('frame_id'), tracks=tracks,
+                                 rd_heatmap_db=data.get('rd_heatmap_db', []) if state.isac_enabled else [])
+        state.metrics['avg_reaction_ms'] = round((time.perf_counter()-t_proc0)*1000, 2)
+        return  # Range-only RF data must never become fictional 2D yard obstacles.
     # Illustrative radial-to-yard projection; not a measured 2D pose.
     dyn_obstacles = {(min(19, max(0, int(t['range_m']*.7))), 5) for t in tracks
                      if t['confirmed'] and abs(t['velocity_mps']) > .2}
@@ -233,16 +255,74 @@ async def isac_zmq_consumer():
         ctx.term()
 
 
+async def publish_yard_snapshot():
+    yard = state.yard.snapshot()
+    radio=dict(frame_id=None,tracks=[],rd_heatmap_db=[])
+    radio.update(state.rf_snapshot)
+    await publish_snapshot(dict(**radio,
+        mode='synthetic-yard',isac_enabled=state.isac_enabled,paused=state.paused,
+        agv_step_interval=state.agv_step_interval,fleet=yard['fleet'],yard=yard,
+        rf_status=state.rf_status,simulation_error=state.simulation_error,
+        metrics=dict(state.metrics),static_obstacles=[],dynamic_obstacles=[],alerts=[]))
+
+
+async def persist_yard():
+    snapshot=state.yard.snapshot()
+    pending=list(state.yard.pending_events)
+    records=[('telemetry',snapshot['sim_time_s'],row) for row in telemetry_rows(snapshot,state.isac_enabled)]
+    records.extend(('events',e['sim_time_s'],e) for e in pending)
+    last_job=getattr(state,'yard_last_job',0)
+    jobs=[j for j in state.yard.jobs if j['job_id']>last_job]
+    records.extend(('jobs',j['completed_s'],j) for j in jobs)
+    await asyncio.to_thread(append_records,state.session_id,records)
+    del state.yard.pending_events[:len(pending)]
+    if jobs:state.yard_last_job=jobs[-1]['job_id']
+
+
+async def yard_loop():
+    accumulator=0.
+    last_recorded_step=-1
+    while True:
+        started=time.monotonic()
+        async with state.frame_lock:
+            if not state.paused:
+                accumulator+=8/max(1,state.agv_step_interval)
+                while accumulator>=1:
+                    state.yard.tick(enabled=state.isac_enabled)
+                    accumulator-=1
+            if state.yard.steps//20 != last_recorded_step:
+                try:
+                    await persist_yard()
+                    state.simulation_error=''
+                    last_recorded_step=state.yard.steps//20
+                except sqlite3.Error:
+                    state.paused=True
+                    state.simulation_error='SIMULATION_STORAGE_FAILED: paused; check disk/database'
+            await publish_yard_snapshot()
+        await asyncio.sleep(max(.001,.05-(time.monotonic()-started)))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    init_history()
+    state.yard = None
+    if os.getenv('YARD_SIMULATION','1') != '0':
+        state.session_id = uuid.uuid4().hex
+        state.yard_last_job = 0
+        state.yard = YardSimulation(seed=int(os.getenv('YARD_SEED','42')))
+        append_records(state.session_id,[('config',0.,state.yard.config)])
     tasks = [asyncio.create_task(isac_zmq_consumer()), asyncio.create_task(sensor_watchdog())]
+    if state.yard is not None:
+        tasks.append(asyncio.create_task(yard_loop()))
     try:
         yield
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if state.yard is not None:
+            await persist_yard()
         await state.controller.stop_all('SERVER_SHUTDOWN')
 
 
@@ -257,7 +337,8 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "isac_enabled": state.isac_enabled}
+    return {"status": "ok", "isac_enabled": state.isac_enabled,
+            'yard_simulation': state.yard is not None}
 
 
 @app.post("/api/isac/toggle")
@@ -270,6 +351,8 @@ async def toggle_isac(enabled: bool):
             state.track_measurement_stamps.clear()
             state.metrics['confirmed_tracks'] = 0
         state.isac_enabled = enabled
+        if state.yard is not None:
+            state.rf_snapshot = {}
         state.latest_snapshot = dict(state.latest_snapshot, tracks=[], dynamic_obstacles=[], rd_heatmap_db=[])
         await stop_and_publish('PAUSED' if state.paused else 'WAITING_FOR_SENSOR' if enabled else 'WAITING_FOR_LOCAL_SENSOR')
     return {"isac_enabled": state.isac_enabled}
@@ -278,8 +361,9 @@ async def toggle_isac(enabled: bool):
 @app.post("/api/sim/pause")
 async def toggle_pause(paused: bool):
     """Tạm dừng / Tiếp tục luồng cập nhật Digital Twin để quan sát."""
-    state.paused = paused
-    await stop_and_publish('PAUSED' if paused else 'WAITING_FOR_SENSOR')
+    async with state.frame_lock:
+        state.paused = paused
+        await stop_and_publish('PAUSED' if paused else 'WAITING_FOR_SENSOR')
     return {"paused": state.paused}
 
 
@@ -288,6 +372,21 @@ def set_sim_speed(step_interval: int = 8):
     """Điều chỉnh tốc độ di chuyển AGV (số frame mỗi bước, càng lớn càng chậm)."""
     state.agv_step_interval = max(1, min(30, step_interval))
     return {"agv_step_interval": state.agv_step_interval}
+
+
+@app.post('/api/yard/lane')
+async def set_yard_lane(lane_id: str, closed: bool):
+    if state.yard is None:
+        raise HTTPException(409,'Lane controls require synthetic yard mode')
+    async with state.frame_lock:
+        edge=lane_id.split('>')
+        try:
+            if len(edge)!=2:raise ValueError('Invalid lane ID')
+            state.yard.set_closure(edge,closed)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+        await publish_yard_snapshot()
+    return dict(lane_id=lane_id,closed=closed,effective='After any occupied corridor drains')
 
 
 @app.get("/api/events")
@@ -314,11 +413,14 @@ def export_logs_with_figures():
     """Build figures from one fixed CSV snapshot, then download both as ZIP."""
     directory = tempfile.TemporaryDirectory(prefix='isac-figure-export-')
     try:
+        yard_end = history_end()
         last_id = get_track_history_end()
         contents = stream_logs_csv(dict(state.metrics), state.latest_snapshot.get('frame_id'),
                                   state.isac_enabled, state.session_id, state.tracker_generation,
                                   get_recent_events(limit=200), last_id)
         archive = build_figure_archive(contents, Path(directory.name))
+        if yard_end > 0:
+            add_yard_export(archive, Path(directory.name), yard_end)
         return FileResponse(archive,media_type='application/zip',
                             filename=f'5g_isac_edge_export_{time.time_ns()}.zip',
                             headers={'Cache-Control':'no-store'},
@@ -343,6 +445,9 @@ async def ws_telemetry(ws: WebSocket):
 
 @app.websocket("/ws/agv/{agv_id}")
 async def ws_agv(ws: WebSocket, agv_id: str):
+    if state.yard is not None:
+        await ws.close(code=1008,reason='Synthetic yard mode. Set YARD_SIMULATION=0 for hardware control.')
+        return
     if not await state.gateway.register_esp32(agv_id, ws):
         return
     try:

@@ -32,7 +32,7 @@ class TransportContracts(unittest.IsolatedAsyncioTestCase):
             port = sock.getsockname()[1]
             edge = app_module.EdgeState()
             with patch.object(app_module, 'state', edge), patch.object(database, 'DB_PATH', Path(directory)/'events.db'), \
-                 patch.dict('os.environ', {'ZMQ_SUB_ADDR': f'tcp://127.0.0.1:{zmq_port}'}):
+                 patch.dict('os.environ', {'ZMQ_SUB_ADDR': f'tcp://127.0.0.1:{zmq_port}', 'YARD_SIMULATION': '0'}):
                 server = uvicorn.Server(uvicorn.Config(app_module.app, log_level='error', lifespan='on'))
                 task = asyncio.create_task(server.serve(sockets=[sock]))
                 async def receive_until(ws, predicate):
