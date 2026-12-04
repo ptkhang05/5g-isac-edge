@@ -20,7 +20,7 @@ export const RangeDopplerMap: React.FC<Props> = ({ heatmap, isacEnabled }) => {
     if (!isacEnabled || !heatmap.length) {
       ctx.fillStyle = "#94a3b8";
       ctx.font = "14px sans-serif";
-      ctx.fillText("5G-ISAC OFF — No Radio Sensing Data", 40, canvas.height / 2);
+      ctx.fillText("No current RF data", 40, canvas.height / 2);
       return;
     }
 
@@ -42,8 +42,8 @@ export const RangeDopplerMap: React.FC<Props> = ({ heatmap, isacEnabled }) => {
 
   return (
     <div style={{ background: "#1e293b", padding: 16, borderRadius: 12 }}>
-      <h3 style={{ marginTop: 0 }}>📡 5G NR Range-Doppler Map (3.5 GHz)</h3>
-      <canvas ref={canvasRef} width={380} height={260} style={{ width: "100%", borderRadius: 8 }} />
+      <h3 style={{ marginTop: 0 }}>📡 OFDM Range–Doppler · 3.5 GHz</h3>
+      <canvas ref={canvasRef} width={380} height={260} style={{ width: "100%", maxWidth: 380, height: 180, objectFit: "contain", display: "block", borderRadius: 8 }} />
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
         <span>-v (Approach)</span>
         <span>Velocity (m/s)</span>

@@ -25,6 +25,12 @@ export function TerminalYard({ yard, enabled, paused, api }: { yard: YardState; 
   const [busy, setBusy] = useState(false);
   const selected = lane || yard.map.roads[0]?.id;
   const closed = yard.closed_lanes.includes(selected);
+  const nodeLabel = (id: string) => yard.map.stations.find(s => s.id === id)?.name || id.replace(/^N/, 'Junction (').replace('_', ', ') + ')';
+  const laneLabel = (road: Road) => {
+    const [from, to] = road.id.split('>');
+    const direction = road.end[0] > road.start[0] ? 'Eastbound' : road.end[0] < road.start[0] ? 'Westbound' : road.end[1] > road.start[1] ? 'Southbound' : 'Northbound';
+    return `${direction}: ${nodeLabel(from)} → ${nodeLabel(to)}`;
+  };
   const changeLane = async () => {
     setBusy(true); setError('');
     try {
@@ -92,9 +98,9 @@ export function TerminalYard({ yard, enabled, paused, api }: { yard: YardState; 
         <td>{paused ? 'Paused' : `${car.speed_mps.toFixed(2)} m/s`}</td><td style={{ color: car.battery_pct < 30 ? '#fbbf24' : '#34d399' }}>{car.battery_pct.toFixed(1)}%</td><td>{car.distance_m.toFixed(0)} m</td><td>{car.wait_s.toFixed(0)} s</td><td>{paused ? 'Physics frozen' : car.reason}</td>
       </tr>)}</tbody></table></div>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
-      <label htmlFor="yard-lane" style={{ fontSize: 12 }}>Lane control</label>
+      <label htmlFor="yard-lane" style={{ fontSize: 12 }}>Choose a road section</label>
       <select id="yard-lane" value={selected} onChange={e => setLane(e.target.value)} style={{ background: '#0f172a', color: '#cbd5e1', padding: 7, borderRadius: 5 }}>
-        {yard.map.roads.map(r => <option key={r.id} value={r.id}>{r.id}</option>)}
+        {yard.map.roads.map(r => <option key={r.id} value={r.id}>{laneLabel(r)}</option>)}
       </select>
       <button disabled={busy} onClick={changeLane} style={{ padding: 8, cursor: 'pointer' }}>{closed ? 'Reopen lane' : 'Close lane'}</button>
       <span style={{ fontSize: 11, color: '#94a3b8' }}>An occupied route drains first. New routes avoid closed lanes.</span>

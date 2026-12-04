@@ -111,9 +111,9 @@ export default function App() {
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", background: "#1e293b", borderRadius: 8, padding: 4, gap: 4 }}>
             {[
-              { label: "0.5x (Slow)", val: 16 },
-              { label: "1x (Normal)", val: 8 },
-              { label: "2x (Fast)", val: 4 },
+              { label: "1× Real time", val: 8 },
+              { label: "4× Quick", val: 2 },
+              { label: "8× Demo", val: 1 },
             ].map((opt) => (
               <button
                 key={opt.val}
@@ -213,7 +213,7 @@ export default function App() {
       {data?.yard && <div style={{ color: data.simulation_error ? '#f87171' : '#94a3b8', fontSize: 12, marginBottom: 10 }}>
         {data.simulation_error || `RF diagnostics · ${data.rf_status} · range-only estimates do not locate yard obstacles or control these synthetic vehicles.`}
       </div>}
-      <div style={{ display: "grid", gridTemplateColumns: data?.yard ? "1fr" : "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 20 }}>
+      <div style={{ display: "grid", gridTemplateColumns: data?.yard ? "minmax(0, 420px)" : "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 20 }}>
         <RangeDopplerMap heatmap={data?.rd_heatmap_db ?? []} isacEnabled={data?.isac_enabled ?? false} />
         {!data?.yard && <YardDigitalTwin
           fleet={data?.fleet ?? []}
