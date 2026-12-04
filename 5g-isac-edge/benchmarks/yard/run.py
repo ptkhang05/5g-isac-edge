@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     parser.add_argument("--output", type=Path, default=Path("results/yard"))
     parser.add_argument("--no-obstacles", action="store_true")
+    parser.add_argument("--layout-scale", type=float, choices=[0.75, 1.0], default=0.75)
     args = parser.parse_args()
     if not math.isfinite(args.duration) or args.duration <= 0:
         parser.error("--duration must be finite and positive")
@@ -30,7 +31,11 @@ def main():
     summaries = []
     for seed in args.seeds:
         for mode in ("wide", "local"):
-            world = YardSimulation(seed=seed, obstacles=not args.no_obstacles)
+            world = YardSimulation(
+                seed=seed,
+                obstacles=not args.no_obstacles,
+                layout_scale=args.layout_scale,
+            )
             run_id = f"seed{seed}_{mode}"
             directory = args.output / run_id
             directory.mkdir(exist_ok=True)

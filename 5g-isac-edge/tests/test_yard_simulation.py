@@ -133,7 +133,7 @@ class YardContracts(unittest.TestCase):
         sim = YardSimulation()
         previous = None
         for step in range(2000):
-            sim.time = step * sim.dt
+            sim.crossing_phase = step * sim.dt
             obstacle = sim._scene()[0]
             if previous:
                 self.assertLessEqual(
@@ -148,3 +148,45 @@ class YardContracts(unittest.TestCase):
         self.assertFalse(sim.crashed)
         self.assertEqual(sim.time, 1200)
         self.assertTrue(all(v.completed > 0 for v in sim.vehicles.values()))
+
+    def test_disjoint_routes_move_concurrently(self):
+        sim = YardSimulation(obstacles=False)
+        concurrent = 0
+        for _ in range(4000):
+            sim.tick()
+            concurrent += all(v.speed > 0.1 for v in sim.vehicles.values())
+        self.assertGreater(concurrent, 100)
+        self.assertFalse(sim.crashed)
+
+    def test_default_seed_crossing_and_fleet_complete_twenty_minutes(self):
+        sim = YardSimulation(seed=42)
+        for _ in range(24000):
+            sim.tick()
+        self.assertFalse(sim.crashed)
+        self.assertEqual(sim.time, 1200)
+        self.assertTrue(all(v.completed > 0 for v in sim.vehicles.values()))
+
+    def test_compact_yard_keeps_vehicle_size_and_completes_jobs(self):
+        sim = YardSimulation(seed=42, layout_scale=0.75)
+        self.assertEqual((sim.map.width, sim.map.height), (120, 75))
+        self.assertEqual(sim.vehicles["AGV-01"].length, 7)
+        concurrent = 0
+        for _ in range(24000):
+            sim.tick()
+            concurrent += all(v.speed > 0.1 for v in sim.vehicles.values())
+        self.assertFalse(sim.crashed)
+        self.assertGreater(concurrent, 100)
+        self.assertTrue(all(v.completed > 0 for v in sim.vehicles.values()))
+
+    def test_pedestrian_waits_at_curb_until_crossing_is_clear(self):
+        sim = YardSimulation()
+        car = sim.vehicles["AGV-01"]
+        car.x, car.y = 60, 64
+        car.phase = "CHARGING"
+        sim.crossing_phase = 34.99
+        sim.tick()
+        self.assertEqual(sim.crossing_phase, 34.99)
+        car.x, car.y = 40, 8
+        sim.tick()
+        self.assertGreater(sim.crossing_phase, 35)
+        self.assertTrue(sim.snapshot()["crossing_active"])

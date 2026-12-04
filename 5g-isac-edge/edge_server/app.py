@@ -311,7 +311,7 @@ async def lifespan(app: FastAPI):
     if os.getenv('YARD_SIMULATION','1') != '0':
         state.session_id = uuid.uuid4().hex
         state.yard_last_job = 0
-        state.yard = YardSimulation(seed=int(os.getenv('YARD_SEED','42')))
+        state.yard = YardSimulation(seed=int(os.getenv('YARD_SEED','42')), layout_scale=.75)
         state.agv_step_interval = 1  # Presentation default: 8 simulated seconds per real second.
         append_records(state.session_id,[('config',0.,state.yard.config)])
     tasks = [asyncio.create_task(isac_zmq_consumer()), asyncio.create_task(sensor_watchdog())]

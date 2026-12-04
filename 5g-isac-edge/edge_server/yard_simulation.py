@@ -1,7 +1,7 @@
 """Deterministic, synthetic terminal operations, independent of RF/hardware control.
 
 All dimensions and energy/service parameters are configurable prototype assumptions.
-Traffic uses conservative whole-route reservation; it is not an optimal fleet solver.
+Traffic reserves swept route corridors and permits concurrent disjoint routes.
 """
 
 from collections import deque
@@ -44,11 +44,12 @@ class Vehicle:
 class YardSimulation:
     dt = 0.05
 
-    def __init__(self, seed=42, obstacles=True):
+    def __init__(self, seed=42, obstacles=True, layout_scale=1.0):
         self.seed = seed
         self.random = random.Random(seed)
-        self.pedestrian_phase_s = self.random.uniform(0, 90)
-        self.map = YardMap()
+        self.pedestrian_phase_s = 0.0
+        self.layout_scale = layout_scale
+        self.map = YardMap(scale=layout_scale)
         self.time = 0.0
         self.steps = 0
         self.completed = 0
@@ -61,7 +62,11 @@ class YardSimulation:
         self.pending_events = []
         self.event_id = 0
         self.jobs = deque(maxlen=2000)
-        self.owner = None
+        self.reservations = {}
+        self.corridor_cache = {}
+        self.crossing_phase = (
+            0.0  # Start with a clear crossing; deterministic phase thereafter.
+        )
         self.enabled = True
         self.vehicles = {
             f"AGV-0{i}": Vehicle(
@@ -76,6 +81,9 @@ class YardSimulation:
         self.sensor_queue = {key: deque() for key in self.vehicles}
         self.config = dict(
             seed=seed,
+            layout_scale=layout_scale,
+            yard_width_m=self.map.width,
+            yard_height_m=self.map.height,
             fixed_dt_s=self.dt,
             length_m=7,
             width_m=2.5,
@@ -104,8 +112,9 @@ class YardSimulation:
             charge_threshold_pct=30,
             charge_target_pct=90,
             simulated_pedestrian_period_s=90,
-            pedestrian_phase_s=self.pedestrian_phase_s,
-            traffic_policy="Atomic whole-route reservation, oldest waiter first",
+            pedestrian_phase_s=0,
+            crossing_policy="Signal interlock: pedestrians wait for occupied crossing; vehicles yield on pedestrian green",
+            traffic_policy="Concurrent disjoint corridors; shared sections reserved",
             assumptions="Synthetic prototype; not calibrated to a terminal or vehicle",
             hardware_control=False,
             obstacles=obstacles,
@@ -142,7 +151,7 @@ class YardSimulation:
     def _scene(self):
         scene = list(self.obstacles.values())
         if self.obstacles_enabled:
-            phase = (self.time + self.pedestrian_phase_s) % 90
+            phase = self.crossing_phase % 90
             x = (
                 52.0
                 if phase < 35 or phase >= 82
@@ -152,7 +161,15 @@ class YardSimulation:
                 if phase < 70
                 else 68.0 - (phase - 70) * 16 / 12
             )
-            scene.append(dict(id="pedestrian", x=x, y=64.0, width=0.7, height=0.7))
+            scene.append(
+                dict(
+                    id="pedestrian",
+                    x=x * self.layout_scale,
+                    y=64.0 * self.layout_scale,
+                    width=0.7,
+                    height=0.7,
+                )
+            )
         return scene
 
     def _visible(self, car, obstacle):
@@ -228,7 +245,7 @@ class YardSimulation:
         ]
 
     def _obstacle_distance(self, car):
-        if not car.route or not self.observations[car.id]:
+        if not car.route:
             return math.inf
         # Only measured observations are used. Path corridor is swept by the vehicle body.
         envelopes = []
@@ -244,6 +261,19 @@ class YardSimulation:
                     observation["height"] + abs(dy) + 1.0,
                 )
             )
+        # Signal-controlled crossing is map infrastructure, not a radio observation.
+        phase = self.crossing_phase % 90
+        if self.obstacles_enabled and (35 <= phase < 47 or 70 <= phase < 82):
+            envelopes.append(
+                rectangle(
+                    60 * self.layout_scale,
+                    64 * self.layout_scale,
+                    16 * self.layout_scale,
+                    2,
+                )
+            )
+        if not envelopes:
+            return math.inf
         nearest = math.inf
         for s in range(0, 81):
             distance = s * 0.5
@@ -256,13 +286,24 @@ class YardSimulation:
                 break
         return nearest
 
+    @staticmethod
+    def _corridor(route):
+        # Conservative 1 m occupancy cells covering the swept 7 x 2.5 m body.
+        # Half-metre path sampling plus margin protects between samples.
+        cells = set()
+        for step in range(math.ceil(route.length * 2) + 1):
+            x, y, angle, _ = route.pose(min(route.length, step * 0.5))
+            c, s = abs(math.cos(angle)), abs(math.sin(angle))
+            hx, hy = 3.5 * c + 1.25 * s + 0.7, 3.5 * s + 1.25 * c + 0.7
+            for ix in range(math.floor(x - hx), math.ceil(x + hx) + 1):
+                for iy in range(math.floor(y - hy), math.ceil(y + hy) + 1):
+                    cells.add((ix, iy))
+        return cells
+
     def _request(self, car, goal):
         car.goal = goal
         car.wait += self.dt
         car.total_wait += self.dt
-        if self.owner is not None:
-            car.reason = "Waiting for corridor reservation"
-            return
         blocked = {
             v.node for v in self.vehicles.values() if v.id != car.id and not v.route
         }
@@ -276,12 +317,28 @@ class YardSimulation:
         if len(nodes) < 2:
             car.reason = "NO_PATH: directed lanes, closures or occupied station"
             return
-        car.route = Route([self.map.nodes[n] for n in nodes])
+        route = Route([self.map.nodes[n] for n in nodes])
+        key = tuple(nodes)
+        if key not in self.corridor_cache:
+            self.corridor_cache[key] = self._corridor(route)
+        corridor = self.corridor_cache[key]
+        occupied = (
+            set().union(
+                *(cells for key, cells in self.reservations.items() if key != car.id)
+            )
+            if self.reservations
+            else set()
+        )
+        if corridor & occupied:
+            car.reason = "Waiting for shared road section"
+            return
+        # Reserve physical swept cells, allowing disjoint routes to travel concurrently.
+        self.reservations[car.id] = corridor
+        car.route = route
         car.nodes = nodes
         car.progress = 0.0
         car.wait = 0.0
         car.reason = "Following reserved route"
-        self.owner = car.id
         self.event("ROUTE_RESERVED", car, goal)
 
     def _station(self, car):
@@ -337,6 +394,13 @@ class YardSimulation:
         car.observed_stop = distance
         # Low local-only speed permits stopping within the 2 m near-field horizon.
         limit = (2.0 if car.loaded else 3.0) if self.enabled else 0.8
+        # Mapped pedestrian crossing: approach slowly even before a person is detected.
+        # This is a road rule, independent of obstacle ground truth or sensing mode.
+        if (
+            abs(car.x - 60 * self.layout_scale) < 12
+            and abs(car.y - 64 * self.layout_scale) < 18
+        ):
+            limit = min(limit, 0.8)
         # Look ahead for tighter curves before entering them.
         if any(
             abs(car.route.pose(min(car.route.length, car.progress + s))[3]) > 0
@@ -373,7 +437,13 @@ class YardSimulation:
         car.energy += use
         car.battery = max(0, car.battery - use)
         car.reason = (
-            "Obstacle: braking / waiting"
+            "Yielding to pedestrian crossing"
+            if distance < 10 and self.obstacles_enabled
+            and (
+                35 <= self.crossing_phase % 90 < 47
+                or 70 <= self.crossing_phase % 90 < 82
+            )
+            else "Obstacle: braking / waiting"
             if distance < 10
             else "Following reserved route"
         )
@@ -410,7 +480,7 @@ class YardSimulation:
         if remaining - travel < 1e-8 and car.speed < 0.001:
             car.node = car.goal
             car.route = None
-            self.owner = None
+            self.reservations.pop(car.id, None)
             self.event("ARRIVED", car, car.node)
             if car.phase == "TO_CHARGER":
                 car.phase = "CHARGING"
@@ -432,6 +502,16 @@ class YardSimulation:
         self.enabled = enabled
         self.steps += 1
         self.time = self.steps * self.dt
+        next_phase = self.crossing_phase + self.dt
+        phase = self.crossing_phase % 90
+        entering = phase < 35 <= phase + self.dt or phase < 70 <= phase + self.dt
+        occupied_crossing = any(
+            abs(v.x - 60 * self.layout_scale) < 8
+            and abs(v.y - 64 * self.layout_scale) < 10
+            for v in self.vehicles.values()
+        )
+        if not (entering and occupied_crossing):
+            self.crossing_phase = next_phase
         scene = self._scene()
         # Oldest waiter first; reservations acquired atomically and released on arrival.
         for car in sorted(self.vehicles.values(), key=lambda v: (-v.wait, v.id)):
@@ -490,6 +570,12 @@ class YardSimulation:
             completed_jobs=self.completed,
             collision=self.halt_reason == "COLLISION",
             halted=self.crashed,
+            halt_reason=self.halt_reason,
+            crossing_active=self.obstacles_enabled
+            and (
+                35 <= self.crossing_phase % 90 < 47
+                or 70 <= self.crossing_phase % 90 < 82
+            ),
             events=list(self.events)[-20:],
             jobs=list(self.jobs)[-20:],
             config=self.config,

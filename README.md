@@ -59,9 +59,9 @@ npm --prefix 5g-isac-edge/dashboard run dev
 
 Mở [dashboard](http://localhost:5173), [API](http://localhost:8000/docs).
 
-Backend mặc định chạy bãi container tổng hợp 160 × 100 m với hai AGV. Không cần terminal RF để xe chạy; terminal 1 cung cấp phần chẩn đoán RF riêng. Nút **Synthetic sensing: WIDE / LOCAL** chuyển cảm biến 2D mô phỏng giữa phạm vi 35 m và cảm biến gần 2 m tính từ thân xe. Khi LOCAL, xe giảm tốc để phù hợp tầm quan sát. Đường nét đứt là tuyến dự kiến và đường bao cảm biến; không phải phép đo vị trí 2D từ sóng RF. Bãi mặc định chạy 8× để trình diễn nhanh; chọn 1× để quan sát thời gian thực. Pause đóng băng đồng hồ mô phỏng; các nút 1×/4×/8× thay tốc độ đồng hồ, giữ bước vật lý 50 ms.
+Backend mặc định chạy bãi container tổng hợp 120 × 75 m với hai AGV. Không cần terminal RF để xe chạy; terminal 1 cung cấp phần chẩn đoán RF riêng. Nút **Synthetic sensing: WIDE / LOCAL** chuyển cảm biến 2D mô phỏng giữa phạm vi 35 m và cảm biến gần 2 m tính từ thân xe. Khi LOCAL, xe giảm tốc để phù hợp tầm quan sát. Đường nét đứt là tuyến dự kiến và đường bao cảm biến; không phải phép đo vị trí 2D từ sóng RF. Bãi mặc định chạy 8× để trình diễn nhanh; chọn 1× để quan sát thời gian thực. Pause đóng băng đồng hồ mô phỏng; các nút 1×/4×/8× thay tốc độ đồng hồ, giữ bước vật lý 50 ms.
 
-Xe tự thực hiện lấy/trả container, chờ cẩu và đi sạc. Dashboard hiển thị pin, pha nhiệm vụ, tốc độ, quãng đường và lý do chờ. Dùng **Lane control → Close lane / Reopen lane** để thử khóa đường: tuyến đã được chiếm được chạy hết trước, tuyến mới tránh làn khóa. Xe chờ nếu không có đường hợp lệ. Điều phối hiện khóa toàn bộ tuyến, nên chỉ một xe di chuyển tại một thời điểm; xe kia vẫn có thể bốc dỡ hoặc sạc. Đây là cấu hình bảo thủ của prototype, không phải mô hình thông lượng cảng đã hiệu chuẩn. Thông số kích thước, động học, năng lượng và cảm biến được lưu cùng lần chạy; sửa các mặc định ở `yard_simulation.py` nếu cần tạo kịch bản khác.
+Xe tự thực hiện lấy/trả container, chờ cẩu và đi sạc. Dashboard hiển thị pin, pha nhiệm vụ, tốc độ, quãng đường và lý do chờ. Dùng **Lane control → Close lane / Reopen lane** để thử khóa đường: tuyến đã được chiếm được chạy hết trước, tuyến mới tránh làn khóa. Xe chờ nếu không có đường hợp lệ. Các AGV chạy đồng thời khi hành lang tuyến không giao nhau. Tuyến có phần đường dùng chung phải chờ reservation được giải phóng khi xe trước đến trạm. Vạch sang đường có tín hiệu nhường giữa xe và pedestrian, hiển thị ngay trên bản đồ. Đây là cấu hình bảo thủ của prototype, không phải mô hình thông lượng cảng đã hiệu chuẩn. Thông số kích thước, động học, năng lượng và cảm biến được lưu cùng lần chạy; sửa các mặc định ở `yard_simulation.py` nếu cần tạo kịch bản khác.
 
 Nhấn **Export CSV + Figures** để tải ZIP gồm:
 
@@ -126,7 +126,7 @@ Làm theo [hướng dẫn benchmark](5g-isac-edge/benchmarks/research/README.md)
 python -B 5g-isac-edge/benchmarks/yard/run.py --duration 1200 --seeds 1 2 3 --output results/yard
 ```
 
-Mỗi seed chạy 1.200 giây mô phỏng ở mỗi chế độ, lưu CSV telemetry, cấu hình, jobs/events và `summary.json`. Dùng `--no-obstacles` để kiểm tra vận hành không có pedestrian. So sánh này gồm cả thay đổi cảm biến và giới hạn tốc độ Local; không diễn giải chênh lệch thành hiệu quả 5G đã đo thực tế.
+Mặc định benchmark dùng bãi 120 × 75 m; thêm `--layout-scale 1` để chạy bãi 160 × 100 m. Mỗi seed chạy 1.200 giây mô phỏng ở mỗi chế độ, lưu CSV telemetry, cấu hình, jobs/events và `summary.json`. Dùng `--no-obstacles` để kiểm tra vận hành không có pedestrian. So sánh này gồm cả thay đổi cảm biến và giới hạn tốc độ Local; không diễn giải chênh lệch thành hiệu quả 5G đã đo thực tế.
 
 ## 5. Build dashboard
 

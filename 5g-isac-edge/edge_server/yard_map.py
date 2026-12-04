@@ -98,7 +98,9 @@ class YardMap:
     width, height = 160, 100
     lane_width = 8.0
 
-    def __init__(self):
+    def __init__(self, scale=1.0):
+        if scale not in (0.75, 1.0):
+            raise ValueError("Supported layout scales: 0.75 or 1.0")
         self.nodes = {}
         self.edges = {}
         self.roads = []
@@ -148,6 +150,22 @@ class YardMap:
             if key.startswith("N")
             and len(self.edges[key]) + sum(key in e for e in self.edges.values()) > 2
         ]
+
+        self.width, self.height = 160 * scale, 100 * scale
+        self.nodes = {key: (x * scale, y * scale) for key, (x, y) in self.nodes.items()}
+        for station in self.stations.values():
+            station["pos"] = [v * scale for v in station["pos"]]
+        for road in self.roads:
+            road["start"] = [v * scale for v in road["start"]]
+            road["end"] = [v * scale for v in road["end"]]
+        for targets in self.edges.values():
+            for key in targets:
+                targets[key] *= scale
+        for block in self.blocks:
+            for key in ("x", "y", "width", "height"):
+                block[key] *= scale
+        for junction in self.junctions:
+            junction["pos"] = [v * scale for v in junction["pos"]]
 
     def _node(self, key, pos):
         self.nodes[key] = tuple(pos)

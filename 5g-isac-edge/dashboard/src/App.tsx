@@ -194,7 +194,7 @@ export default function App() {
           const status = !agv ? "Awaiting data" : moving ? "Moving" : "Stopped";
           return (
             <div key={id} role="status" aria-label={`${label}: ${status}`} style={{
-              height: 76, boxSizing: "border-box", padding: "12px 16px", borderRadius: 8,
+              height: 100, boxSizing: "border-box", padding: "12px 16px", borderRadius: 8,
               display: "flex", alignItems: "center", gap: 12,
               background: !agv ? "#1e293b" : moving ? "#052e16" : "#450a0a",
               border: `1px solid ${!agv ? "#334155" : moving ? "#166534" : "#991b1b"}`,
@@ -203,6 +203,7 @@ export default function App() {
               <div>
                 <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 4 }}>{label}</div>
                 <div style={{ fontSize: 16, fontWeight: 700, lineHeight: "20px", color, whiteSpace: "nowrap" }}>{status}</div>
+                <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 4 }}>{paused ? "Simulation paused" : agv?.reason || agv?.stop_reason || ""}</div>
               </div>
             </div>
           );
